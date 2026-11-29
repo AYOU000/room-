@@ -25,4 +25,23 @@ describe('live lobby',()=>{
   await user.click(screen.getByRole('button',{name:'Ready'}));
   expect(fetch).toHaveBeenCalledWith(expect.stringContaining('/ready'),expect.objectContaining({method:'POST',body:JSON.stringify({ready:true,consentVersion:'privacy-v1'})}));
  });
+ it('keeps the join form usable when the last guest slot is taken', async () => {
+  setAuthSession({userId:'guest',accessToken:'test-token'});
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(
+   JSON.stringify({error:{code:'ROOM_FULL'}}), {status:409}
+  )));
+  const user = userEvent.setup();
+  renderRoute('/lobby');
+  await user.type(screen.getByLabelText('Invite code'), 'a-b_'.repeat(10) + 'xyz');
+  await user.click(screen.getByRole('button',{name:'Join room'}));
+  expect(await screen.findByRole('alert')).toHaveTextContent('This room is full.');
+  expect(screen.getByRole('button',{name:'Join room'})).toBeEnabled();
+  expect(screen.queryByLabelText('Participants')).toBeNull();
+ });
+ it('loads the current settings for a creator returning to a room', async () => {
+  setAuthSession({userId:'creator',accessToken:'test-token'});
+  renderRoute('/lobby?room=room-id');
+  expect(await screen.findByLabelText('Topic')).toHaveValue('Real topic');
+  expect(screen.getByLabelText('Duration (minutes)')).toHaveValue(10);
+ });
 });
