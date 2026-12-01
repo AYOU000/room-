@@ -1,8 +1,8 @@
 import { sessionEventSchema } from './room-contracts.js';
 import { z } from 'zod';
 import { randomUUID } from 'node:crypto';
-import { AccessToken, RoomServiceClient, TrackSource } from 'livekit-server-sdk';
-import { PrismaClient } from '@prisma/client';
+import { AccessToken, RoomServiceClient, TrackType, TrackSource } from 'livekit-server-sdk';
+import { PrismaClient, type Prisma } from '@prisma/client';
 import type { Express, RequestHandler } from 'express';
 import type { Server } from 'node:http';
 import { WebSocketServer, WebSocket } from 'ws';
@@ -27,25 +27,37 @@ export function sessionRuntime(db: PrismaClient, service: PrismaRoomLifecycleSer
   let closeEvents: (() => void) | undefined;
   let stopped = false;
 
-  async function member(sessionId: string, user: string) {
-    const session = await db.debateSession.findUnique({ where: { id: sessionId }, include: { participants: true } });
+  async function member(sessionId: string, user: string, client: Prisma.TransactionClient = db) {
+    const session = await client.debateSession.findUnique({ where: { id: sessionId }, include: { participants: true } });
     const participant = session?.participants.find(p => p.userId === user);
     if (!session || !participant) throw new AppError(404, 'NOT_FOUND');
     return { session, participant };
   }
   async function humanToken(id: string, user: string) {
     return db.$transaction(async tx => {
-      const initial = await member(id, user);
+      const initial = await member(id, user, tx);
       await tx.$queryRaw`SELECT id FROM rooms WHERE id = ${initial.session.roomId}::uuid FOR UPDATE`;
       const session = await tx.debateSession.findUniqueOrThrow({ where: { id }, include: { participants: true } });
       const participant = session.participants.find(p => p.userId === user);
       if (!participant) throw new AppError(404, 'NOT_FOUND');
       if (session.state !== 'WAITING' && !publishable(session)) throw new AppError(409, 'STATE_CONFLICT');
-      if (!participant.consentAt || participant.consentVersion !== (process.env.CONSENT_VERSION ?? 'privacy-v1')) throw new AppError(403, 'FORBIDDEN');
+      if (!participant.isReady || !participant.consentAt || participant.consentVersion !== (process.env.CONSENT_VERSION ?? 'privacy-v1')) throw new AppError(403, 'FORBIDDEN');
       const token = new AccessToken(config.livekitApiKey, config.livekitApiSecret, { identity: user, ttl: '5m' });
       token.addGrant({ roomJoin: true, room: roomName(id), canPublish: session.state === 'ACTIVE', canPublishSources: [TrackSource.MICROPHONE], canSubscribe: true, canPublishData: false, canUpdateOwnMetadata: false, roomAdmin: false, roomRecord: false });
       await tx.debateSession.update({ where: { id }, data: { mediaGrantExpiresAt: new Date(Date.now() + 300000), mediaClosed: false } });
       return { sessionId: id, participantId: user, roomName: roomName(id), grantMode: session.state === 'ACTIVE' ? 'active' : 'preflight', token: await token.toJwt(), serverUrl: config.livekitPublicUrl };
+    });
+  }
+  // Trusted M4 process only. Re-read publications after reconnect; track SIDs can change.
+  async function asrTracks(id: string) {
+    const session = await db.debateSession.findUnique({ where: { id }, include: { participants: true } });
+    if (!session || session.state !== 'ACTIVE') throw new AppError(409, 'STATE_CONFLICT');
+    const peers = await media.listParticipants(roomName(id));
+    return peers.flatMap(peer => {
+      const owner = session.participants.find(p => p.userId === peer.identity);
+      if (!owner) return [];
+      return peer.tracks.filter(t => t.type === TrackType.AUDIO && t.source === TrackSource.MICROPHONE)
+        .map(t => ({ sessionId: id, trackSid: t.sid, ownerIdentity: peer.identity, participantId: owner.userId, slot: owner.slot }));
     });
   }
   const preflightSchema = z.strictObject({ microphoneReady: z.boolean() });
@@ -79,7 +91,7 @@ export function sessionRuntime(db: PrismaClient, service: PrismaRoomLifecycleSer
     });
   }
   // Server-only API: never mount this function on a browser-accessible route.
-  async function asrToken(id: string) {
+  async function asrAccess(id: string) {
     return db.$transaction(async tx => {
       const initial = await tx.debateSession.findUnique({ where: { id } });
       if (!initial) throw new AppError(404, 'NOT_FOUND');
@@ -89,9 +101,13 @@ export function sessionRuntime(db: PrismaClient, service: PrismaRoomLifecycleSer
       const token = new AccessToken(config.livekitApiKey, config.livekitApiSecret, { identity: `asr_${id}`, ttl: '5m' });
       token.addGrant({ roomJoin: true, room: roomName(id), canPublish: false, canSubscribe: true, canPublishData: false, canUpdateOwnMetadata: false, roomAdmin: false, roomRecord: false, hidden: true });
       await tx.debateSession.update({ where: { id }, data: { mediaGrantExpiresAt: new Date(Date.now() + 300000), mediaClosed: false } });
-      return token.toJwt();
+      const participants = await tx.sessionParticipant.findMany({ where: { sessionId: id }, select: { userId: true, slot: true }, orderBy: { slot: 'asc' } });
+      return { sessionId: id, roomName: roomName(id), token: await token.toJwt(),
+        owners: participants.map(p => ({ ownerIdentity: p.userId, participantId: p.userId, slot: p.slot })) };
     });
   }
+  async function asrToken(id: string) { return (await asrAccess(id)).token; }
+
   function transcriptStatus(id: string) {
     const capture = captures.get(id);
     if (!capture?.active) return 'unavailable';
@@ -311,5 +327,5 @@ export function sessionRuntime(db: PrismaClient, service: PrismaRoomLifecycleSer
     server.on('close', shutdown);
     void tick().catch(() => console.error('Session recovery failed'));
   }
-  return { routes, attach, asrToken, tick, onSessionState, shutdown };
+  return { routes, attach, asrTracks, asrAccess, asrToken, tick, onSessionState, shutdown };
 }
