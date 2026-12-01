@@ -56,6 +56,19 @@ describe('live transcript client', () => {
     stop();
   });
 
+  it('marks both authenticated speakers for overlapping ranges and excludes touching endpoints', async () => {
+    const { ws, stop, update, receiveSnapshot } = arrange();
+    ws.event('session.state', 1, session());
+    receiveSnapshot();
+    await vi.advanceTimersByTimeAsync(0);
+    const other = { ...line('second speaker', 0, true), segmentId: 'other', participantId: 'guest' };
+    ws.event('transcript.segment', 2, { ...other, startMs: 5, endMs: 12 });
+    ws.event('transcript.segment', 3, { ...other, segmentId: 'later', startMs: 10, endMs: 15 });
+    const { segments } = update.mock.lastCall![0];
+    expect(segments.map((s: { overlapping?: boolean }) => Boolean(s.overlapping))).toEqual([true, true, false]);
+    stop();
+  });
+
   it('clears on a sequence gap and reconnects with a fresh snapshot', async () => {
     const { ws, stop, update, fetch, receiveSnapshot } = arrange();
     ws.event('session.state', 1, session());

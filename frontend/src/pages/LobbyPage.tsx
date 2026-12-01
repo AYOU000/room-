@@ -107,7 +107,7 @@ function SignedInLobby({auth}: {auth:AuthSession}) {
    if (window.confirm('End the discussion for both participants?')) void perform(async () => apply(await roomRequest<RoomSnapshot>(auth.accessToken,`/sessions/${room.session.id}/finish`,'POST',{})));
   }}>End discussion</button>
  </>}
- {room.session.state==='active' && <LiveTranscript key={room.session.id}
+ {room.session.state==='active' && <LiveTranscript key={'transcript-' + room.session.id}
    sessionId={room.session.id} accessToken={auth.accessToken}
    participants={room.participants.map(p => ({
      id: p.participantId, name: p.participantId === auth.userId ? 'Speaker' : 'Opponent',

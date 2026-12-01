@@ -20,6 +20,30 @@ function transcriptSegment(value: unknown, sessionId: string): TranscriptSegment
   return { segmentId, participantId, revision, startMs, endMs, text, isFinal };
 }
 
+// Use authoritative intervals from both accounts. A late final can mark an
+// earlier row as overlapping without changing its official ID, text or revision.
+function displaySegments(values: Iterable<TranscriptSegment>): TranscriptSegment[] {
+  const sorted = [...values].sort((a, b) => a.startMs - b.startMs || a.segmentId.localeCompare(b.segmentId));
+  const byEnd = [...sorted].sort((a, b) => a.endMs - b.endMs);
+  const lastEnd = new Map<string | null, number>();
+  const overlap = new Set<string>();
+  let next = 0;
+  for (const line of byEnd) {
+    while (next < sorted.length && sorted[next].startMs < line.endMs) {
+      const other = sorted[next++];
+      if (other.startMs < other.endMs) {
+        lastEnd.set(other.participantId, Math.max(lastEnd.get(other.participantId) ?? 0, other.endMs));
+      }
+    }
+    if (line.startMs < line.endMs) {
+      for (const [owner, end] of lastEnd) {
+        if (owner !== line.participantId && end > line.startMs) overlap.add(line.segmentId);
+      }
+    }
+  }
+  return sorted.map(line => overlap.has(line.segmentId) ? { ...line, overlapping: true } : line);
+}
+
 /** Attaches the transcript panel to authenticated room events. All text is held in memory. */
 export function subscribeTranscript(sessionId: string, accessToken: string, update: (view: View | null) => void) {
   const url = new URL(`${API_URL}/api/events`, window.location.href);
@@ -91,7 +115,7 @@ export function subscribeTranscript(sessionId: string, accessToken: string, upda
       segments.set(line.segmentId, line);
     };
     const publish = () => update({
-      segments: [...segments.values()].sort((a, b) => a.startMs - b.startMs || a.segmentId.localeCompare(b.segmentId)),
+      segments: displaySegments(segments.values()),
       degraded,
     });
 

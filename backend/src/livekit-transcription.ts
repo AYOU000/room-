@@ -45,10 +45,13 @@ export class LiveKitTranscription {
       const room = new rtc.Room();
       this.room = room;
       const subscribe = (publication: RemoteTrackPublication, identity: string) => {
-        if (this.active && this.members.includes(identity) &&
-            publication.kind === rtc.TrackKind.KIND_AUDIO && publication.source === rtc.TrackSource.SOURCE_MICROPHONE) {
-          try { publication.setSubscribed(true); } catch { this.buffer.markGap(); }
+        if (!this.active || publication.kind !== rtc.TrackKind.KIND_AUDIO ||
+            publication.source !== rtc.TrackSource.SOURCE_MICROPHONE) return;
+        if (!this.members.includes(identity)) {
+          this.buffer.markGap();
+          return;
         }
+        try { publication.setSubscribed(true); } catch { this.buffer.markGap(); }
       };
       room.on(rtc.RoomEvent.TrackPublished, (publication, participant) => subscribe(publication, participant.identity));
       room.on(rtc.RoomEvent.TrackSubscribed, (track, publication, participant) => {
@@ -174,16 +177,13 @@ export class LiveKitTranscription {
     if (this.finishing) {
       if (endedAt >= this.deadlineMs) return this.finishing;
       this.deadlineMs = endedAt;
+      this.schedulePurge();
       return this.finishing.then(() => this.buffer.freeze(Math.max(0, endedAt - this.startedAt)));
     }
     this.closing = true;
     clearTimeout(this.deadline);
     this.deadlineMs = Math.min(endedAt, this.endsAt);
-    this.expiry = setTimeout(() => {
-      this.dispose();
-      this.onExpiry();
-    }, Math.max(0, this.deadlineMs + 300000 - Date.now()));
-    this.expiry.unref();
+    this.schedulePurge();
     const duration = this.deadlineMs - this.startedAt;
     for (const id of this.members) {
       const track = this.coverage.get(id);
@@ -194,6 +194,15 @@ export class LiveKitTranscription {
     }
     this.finishing = this.adapter.drain(Math.max(0, duration)).finally(() => this.disconnect());
     return this.finishing;
+  }
+
+  private schedulePurge() {
+    clearTimeout(this.expiry);
+    this.expiry = setTimeout(() => {
+      this.dispose();
+      this.onExpiry();
+    }, Math.max(0, this.deadlineMs + 300000 - Date.now()));
+    this.expiry.unref();
   }
 
   dispose() {

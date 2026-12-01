@@ -213,12 +213,22 @@ export function sessionRuntime(db: PrismaClient, service: PrismaRoomLifecycleSer
     for (const capture of captures.values()) capture.dispose();
     captures.clear();
   }
+  // Single capture worker. Sessions already running at boot have lost their official input.
+  let recoveryCutoff: Date | undefined = new Date();
   let busy = false;
   async function tick() {
     if (busy || stopped) return;
     busy = true;
     try {
       const now = new Date();
+      if (recoveryCutoff) {
+        await db.debateSession.updateMany({
+          where: { state: { in: ['ACTIVE', 'FINISHING'] }, startedAt: { lt: recoveryCutoff },
+            evaluationStatus: { in: ['PENDING', 'PROCESSING'] } },
+          data: { evaluationStatus: 'UNAVAILABLE', captureComplete: false },
+        });
+        recoveryCutoff = undefined;
+      }
       const sessions = await db.debateSession.findMany({ where: { OR: [{ state: { in: ['WAITING', 'ACTIVE', 'FINISHING'] } }, { state: { in: ['ENDED', 'CANCELLED'] }, mediaClosed: false }] }, include: { room: true, participants: true } });
       for (const session of sessions) {
         try {

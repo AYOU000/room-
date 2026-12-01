@@ -1,4 +1,5 @@
-import { describe, it, expect } from 'vitest';
+import { LiveKitTranscription } from '../src/livekit-transcription.js';
+import { describe, it, expect, vi } from 'vitest';
 import { TranscriptBuffer, type Segment } from '../src/transcript-buffer.js';
 import { TranscriptionAdapter } from '../src/transcription-adapter.js';
 const s='00000000-0000-4000-8000-000000000001', a='00000000-0000-4000-8000-000000000002', b='00000000-0000-4000-8000-000000000003';
@@ -72,4 +73,28 @@ describe('Member 4 adapter core',()=>{
       adapter.stop();
     }
   });
+});
+
+
+it('shortens the hard purge deadline when an earlier authoritative finish arrives', async () => {
+  vi.useFakeTimers();
+  const started = Date.now();
+  const expired = vi.fn();
+  const capture = new LiveKitTranscription(s, [a, b], started, started + 120000,
+    async () => { throw new Error('Unexpected recognizer'); }, () => {}, expired);
+  try {
+    const accept = capture.buffer.bindTrack('TR_fixture', a)!;
+    accept({ segmentId: b, revision: 0, startMs: 5, endMs: 20, text: 'temporary', isFinal: true });
+    await vi.advanceTimersByTimeAsync(2000);
+    await capture.finish(started + 2000);
+    await capture.finish(started + 1000);
+    await vi.advanceTimersByTimeAsync(298999);
+    expect(capture.buffer.snapshot(a)?.length).toBe(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(capture.buffer.snapshot(a)).toBeNull();
+    expect(expired).toHaveBeenCalledOnce();
+  } finally {
+    capture.dispose();
+    vi.useRealTimers();
+  }
 });
