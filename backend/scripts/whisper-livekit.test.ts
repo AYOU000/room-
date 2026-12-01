@@ -24,7 +24,7 @@ describe('WhisperLiveKit streaming transport', () => {
       expect(endpoint.pathname).toBe('/v1/listen');
       expect(Object.fromEntries(endpoint.searchParams)).toEqual({
         encoding: 'linear16', sample_rate: '16000', channels: '1',
-        interim_results: 'false', endpointing: 'false',
+        interim_results: 'false', endpointing: 'true',
       });
       ws.send(JSON.stringify({ type: 'Metadata', duration: 0 }));
       ws.on('message', (data, binary) => {

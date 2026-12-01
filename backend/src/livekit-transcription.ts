@@ -61,34 +61,46 @@ export class LiveKitTranscription {
           try { publication.setSubscribed(false); } catch { this.buffer.markGap(); }
           return;
         }
-        let reader: ReadableStreamDefaultReader<AudioFrame>;
-        try {
-          reader = new rtc.AudioStream(track, { sampleRate: 16000, numChannels: 1, frameSizeMs: 20 }).getReader();
-        } catch {
-          this.buffer.markGap();
-          return;
-        }
-        const stop = () => { void reader.cancel().catch(() => this.buffer.markGap()); };
-        const entry = { owner: participant.identity, track, stop };
+        let retry: ReturnType<typeof setTimeout> | undefined;
+        let stopReader: (() => void) | undefined;
+        const owner = participant.identity;
+        const entry = { owner, track, stop() { clearTimeout(retry); stopReader?.(); } };
         this.tracks.set(trackId, entry);
-        const first = reader.read().then(frame => ({ frame, receivedAt: Date.now() }), () => null);
-        const coverage: Coverage = { bytes: 0 };
-        if (this.coverage.has(participant.identity)) this.buffer.markGap();
-        this.coverage.set(participant.identity, coverage);
-        const open: OpenRecognizer = (receive, signal, fail) => this.open(value => {
-          // The recognizer validates its own relative times. The PCM clock is
-          // anchored to the server's receipt of the first frame for this track.
-          const line = value as Recognition;
-          const offset = coverage.startMs ?? 0;
-          receive({ ...line, startMs: offset + line.startMs, endMs: offset + line.endMs });
-        }, signal, fail);
-        void this.adapter.consume({
-          trackId, ownerIdentity: participant.identity, source: 'microphone',
-          frames: this.frames(reader, coverage, first), stopFrames: stop,
-        }, open).finally(() => {
-          stop();
-          if (this.tracks.get(trackId) === entry) this.tracks.delete(trackId);
-        });
+        let retryMs = 1000;
+        const capture = async () => {
+          if (!this.active || this.tracks.get(trackId) !== entry) return;
+          try {
+            const reader = new rtc.AudioStream(track, { sampleRate: 16000, numChannels: 1, frameSizeMs: 20 }).getReader();
+            stopReader = () => { void reader.cancel().catch(() => this.buffer.markGap()); };
+            const first = reader.read().then(frame => ({ frame, receivedAt: Date.now() }), () => null);
+            const coverage: Coverage = { bytes: 0 };
+            if (this.coverage.has(owner)) this.buffer.markGap();
+            this.coverage.set(owner, coverage);
+            const open: OpenRecognizer = (receive, signal, fail) => this.open(value => {
+              // Each fresh provider stream has a new PCM clock anchored to live RTC.
+              const line = value as Recognition;
+              const offset = coverage.startMs ?? 0;
+              retryMs = 1000;
+              receive({ ...line, startMs: offset + line.startMs, endMs: offset + line.endMs });
+            }, signal, fail);
+            await this.adapter.consume({
+              trackId, ownerIdentity: owner, source: 'microphone',
+              frames: this.frames(reader, coverage, first), stopFrames: stopReader,
+            }, open);
+          } catch {
+            this.buffer.markGap();
+          } finally {
+            stopReader?.();
+            stopReader = undefined;
+          }
+          if (this.active && this.tracks.get(trackId) === entry) {
+            this.buffer.markGap();
+            retry = setTimeout(() => void capture(), retryMs);
+            retry.unref();
+            retryMs = Math.min(retryMs * 2, 8000);
+          }
+        };
+        void capture();
       });
       room.on(rtc.RoomEvent.TrackUnsubscribed, (track, publication, participant) => {
         const id = publication.sid;

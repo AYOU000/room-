@@ -21,7 +21,7 @@ export function whisperLiveKit(base: string): OpenRecognizer {
   }
   url.search = new URLSearchParams({
     encoding: 'linear16', sample_rate: '16000', channels: '1',
-    interim_results: 'false', endpointing: 'false',
+    interim_results: 'false', endpointing: 'true',
   }).toString();
 
   return async (receive, signal, onFailure) => {
