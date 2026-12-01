@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { useAuthSession, type AuthSession } from '../lib/auth-session';
 import { roomRequest, type RoomSnapshot } from '../lib/room-api';
+import { LiveTranscript } from '../features/debate-room/LiveTranscriptPanel';
 
 import { DiscussionAudio } from './DiscussionAudio';
 import { subscribeSession } from '../lib/session-events';
@@ -106,6 +107,13 @@ function SignedInLobby({auth}: {auth:AuthSession}) {
    if (window.confirm('End the discussion for both participants?')) void perform(async () => apply(await roomRequest<RoomSnapshot>(auth.accessToken,`/sessions/${room.session.id}/finish`,'POST',{})));
   }}>End discussion</button>
  </>}
+ {room.session.state==='active' && <LiveTranscript key={'transcript-' + room.session.id}
+   sessionId={room.session.id} accessToken={auth.accessToken}
+   participants={room.participants.map(p => ({
+     id: p.participantId, name: p.participantId === auth.userId ? 'Speaker' : 'Opponent',
+     isYou: p.participantId === auth.userId, connection: p.connection === 'connected' ? 'connected' : 'disconnected',
+     micMuted: false, speaking: false,
+   }))} />}
  {room.session.state==='waiting' && <>
  {creator && <button disabled={busy || room.participants.length !== 2 || room.participants.some(p => !p.ready || p.connection !== 'connected')} onClick={() => void perform(async () => apply(await roomRequest<RoomSnapshot>(auth.accessToken,`/rooms/${room.room.id}/start`,'POST',{})))}>Start discussion</button>}
  {creator && <form className="space-y-3 border p-4" onSubmit={e=>{e.preventDefault();void perform(async()=>{apply(await roomRequest<RoomSnapshot>(auth.accessToken,`/rooms/${room.room.id}`,'PATCH',body()));setConsent(false);});}}><h3>Edit topic or duration</h3><button type="button" className="underline" onClick={()=>{setTopic(room.room.title);setDescription(room.room.description??'');setMinutes(room.room.durationSeconds/60);}}>Load current settings</button><fieldset disabled={busy}>{fields}<button className="border px-4 py-2">Save changes</button></fieldset></form>}

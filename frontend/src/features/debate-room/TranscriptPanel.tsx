@@ -72,7 +72,7 @@ export function TranscriptPanel({ segments, participants, degraded }: Transcript
             Live transcript
           </h2>
           <p className="mt-1 text-[10px] leading-normal text-muted">
-            Temporary. Deleted from this browser when the debate ends.
+            Temporary. Cleared from this view when the debate ends. Recognition confidence is unavailable.
           </p>
         </div>
         <span className="mt-1 flex items-center gap-1.5 text-[9px] font-bold tracking-[1px] text-faint">

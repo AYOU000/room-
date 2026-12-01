@@ -23,6 +23,7 @@
   "license": "ISC",
   "type": "commonjs",
   "dependencies": {
+    "@livekit/rtc-node": "1.2.3",
     "@prisma/client": "6.19.3",
     "cors": "2.8.6",
     "dotenv": "18.0.9",
@@ -48,6 +49,9 @@
     "node": ">=22.12.0 <25"
   },
   "overrides": {
-    "deepmerge-ts": "8.0.2"
+    "deepmerge-ts": "8.0.2",
+    "@prisma/config": {
+      "effect": "3.22.5"
+    }
   }
 }
