@@ -34,7 +34,7 @@ The ASR service subscribes only to microphone audio owned by members of the acti
 | `backend/src/transcript-buffer.ts`, `transcript-buffer.test.ts` under `backend/scripts` | A 1 MiB UTF-8 text cap, 4,096 segments per session, 4,000 characters per segment and isolated snapshots. The server rejects obsolete binding callbacks and cross-owner revisions. |
 | `backend/src/transcription-adapter.ts`, `livekit-transcription.ts` | Track-bound ingestion, drain up to five seconds, freeze, disposal and hard expiry. A corrected earlier end time also shortens the purge timer. |
 | `backend/src/session-runtime.ts` | Verifies membership and bearer tokens, sequences deliveries, serves the active no-store snapshot and reconciles lost input after restart. The startup update only touches eligible unfinished sessions that predate this worker. |
-| `frontend/src/features/debate-room/liveTranscript.ts`, `LiveTranscript.tsx`, `TranscriptPanel.tsx` | Authenticate, buffer during resync, deduplicate, derive overlap for display, render text and discard the view on termination or unmount. |
+| `frontend/src/features/debate-room/liveTranscript.ts`, `LiveTranscriptPanel.tsx`, `TranscriptPanel.tsx` | Authenticate, buffer during resync, deduplicate, derive overlap for display, render text and discard the view on termination or unmount. |
 | `frontend/src/pages/LobbyPage.tsx`, `frontend/nginx.conf` | Mount the panel in the real discussion flow and proxy the WebSocket upgrade while preserving forwarding and buffering rules. |
 | `backend/scripts/transcription-adapter.test.ts`, `frontend/src/features/debate-room/liveTranscript.test.ts`, `backend/scripts/transcription-browser.py` | Verify lifecycle deadlines, ordered UI reconciliation, authenticated browser integration and failure behavior. |
 
@@ -68,3 +68,8 @@ Earlier evidence at `cc760c4` also records real timer-expiry cleanup and model-b
 - [x] Provider and backend restarts, finish, local logout and bounded server purge have test evidence.
 - [ ] M1/M3 demonstrate production login/logout, cross-tab cleanup and the FR-16–18 cache lifecycle.
 - [ ] M2/M3/M5 verify physical devices, separate networks and the deployment configuration. M5 reviews privacy, security and provider provenance.
+
+
+## Windows compatibility follow-up
+
+A Windows Vite startup exposed an extensionless module-resolution collision between `LiveTranscript.tsx` and `liveTranscript.ts`. Renamed the React component module to `LiveTranscriptPanel.tsx` and updated the lobby import without changing the component or recognition logic. The verification results above predate this rename; Windows browser confirmation and fresh test execution remain pending.

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { useAuthSession, type AuthSession } from '../lib/auth-session';
 import { roomRequest, type RoomSnapshot } from '../lib/room-api';
-import { LiveTranscript } from '../features/debate-room/LiveTranscript';
+import { LiveTranscript } from '../features/debate-room/LiveTranscriptPanel';
 
 import { DiscussionAudio } from './DiscussionAudio';
 import { subscribeSession } from '../lib/session-events';
