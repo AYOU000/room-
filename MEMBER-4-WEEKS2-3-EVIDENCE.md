@@ -2,6 +2,24 @@
 
 The backend now connects authenticated LiveKit microphone tracks to WhisperLiveKit 0.2.26. Two-speaker routing, live delivery, reconnect, and provider-failure checks passed against real LiveKit and PostgreSQL. The follow-up below records a successful model-backed two-speaker run. Production recognition accuracy and latency remain open.
 
+## Submission supplement · 1 December 2026
+
+The two original v1.0 PDFs supplied for submission are dated 25 October 2026. SRS SHA-256 is `0ba317b69c0fafc39e8d0760441d0d902bada04f988b80f25d0906bbeb83ada6`. Team Roles SHA-256 is `150f6c86bbe93e5bad930d8105dec1fccd1c467779d4bf2fea9ae7978e64df2e`. SRS pp. 5 and 10 establish the account-specific browser cache and the proposed NFR-03 latency targets. The roles guide assigns that cache to Member 3. The earlier sections below are historical evidence.
+
+| Scope | Audit at original member tip `cc760c4` | Submission evidence |
+|---|---|---|
+| Authorized RTC, real ASR, independent streams, attribution | Completed and verified with native synthetic publishers | Reverified through two Chromium microphone publishers and the integrated lobby. |
+| Browser microphone path | Blocked by another team member for the live discussion controls | Integrated PR #10. Local browser path verified. Physical devices and separate-network AT-03 remain open. |
+| Provider outage detection / resumption | Detection verified. Automatic resumption on the same publication missing. | Stopped and restarted the real provider. Both original publishers resumed recognized output. |
+| Accuracy and display latency | Missing reproducible numerical measurements | Direct WER 1/12. Browser audio 54/36 ms and final display 2,770–3,639 ms. Measured RTT and loss are in the Week 2 report. |
+| Buffer, sequenced events, snapshot, duplicate/stale handling, access and tamper rejection | Completed and verified against fixtures | Rechecked through unit tests, real HTTP/WebSocket routes and the browser. Cross-owner overlap display added. |
+| Terminal purge, local logout, process restart | Implemented but not fully verified against the merged frontend | Final-browser run passed provider recovery, active restart, end and local auth cleanup. Earlier end-time correction now shortens the hard purge deadline. |
+| Production auth, FR-16–18 cache and cross-tab lifecycle | Blocked by another team member | M1/M3 handoffs remain open. In-memory panel cleanup and a successful server snapshot do not satisfy the localStorage requirement. |
+
+The source integration is `ed54d52` (parents `cc760c4`, `b547629`). Current behavior and fixtures are in `90feb2b`, `d0e0580` and `ae9481d`. Final tests passed 107/107 backend and 28/28 frontend. Type checks, builds, both npm audits, a pip-audit of all 87 final-image Python packages, Docker smokes, model inference, the database admission fixture and the two-browser acceptance fixture passed. The secret scan and Gitleaks completed with no findings. The structural check used upstream main as the integration baseline. The final reports give commands, boundaries, measured values and remaining owners.
+
+[Week 2 final report](MEMBER-4-WEEK2-FINAL-REPORT.md) · [Week 3 final report](MEMBER-4-WEEK3-FINAL-REPORT.md)
+
 ## Capture and retention
 
 - The room controller starts a hidden, subscribe-only RTC participant after the session becomes active. LiveKit account identity and microphone publication metadata bind each track to its canonical speaker. Each track gets an independent mono PCM16, 16 kHz WhisperLiveKit stream.
