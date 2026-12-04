@@ -1,3 +1,4 @@
+import { EvaluationPage } from "../features/debate-room/EvaluationResult";
 import { LobbyPage } from "../pages/LobbyPage";
 import type { RouteObject } from "react-router";
 import { AppShell } from "../components/AppShell";
@@ -12,6 +13,7 @@ export const routes: RouteObject[] = [
     children: [
       { index: true, element: <HomePage /> },
       { path: "lobby", element: <LobbyPage /> },
+      { path: "sessions/:sessionId/result", element: <EvaluationPage /> },
       { path: "dashboard", element: <DashboardPage /> },
       { path: "room/:sessionId", element: <DebateRoomPage /> },
       { path: "*", element: <NotFoundPage /> },

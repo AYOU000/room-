@@ -1,4 +1,4 @@
-import { Link } from "react-router";
+import { Link, useParams } from "react-router";
 import { Kicker } from "../../components/Kicker";
 import type { EndReason } from "./types";
 
@@ -16,6 +16,7 @@ const reasonText: Record<EndReason, { title: string; body: string }> = {
 };
 
 export function DebateEnded({ reason, topic }: { reason: EndReason; topic: string }) {
+  const { sessionId } = useParams();
   const text = reasonText[reason];
 
   return (
@@ -37,19 +38,16 @@ export function DebateEnded({ reason, topic }: { reason: EndReason; topic: strin
         <div className="rounded-[9px] border border-line bg-card p-4">
           <p className="flex items-center gap-2 text-[11px] font-bold">
             <span aria-hidden="true" className="size-1.5 animate-pulse rounded-full bg-warn" />
-            Evaluating…
+            Debate evaluation
           </p>
           <p className="mt-1.5 text-[11px] leading-normal text-muted">
-            The AI is scoring both sides and checking claims. This usually takes under a minute.
+            Signed-in participants can view their official evaluation after the debate. Evidence verification is not yet enabled.
           </p>
         </div>
       </div>
 
       <div className="mt-8 flex flex-col justify-center gap-2.5 sm:flex-row">
-        {/* Result page not built yet; this becomes a link to /sessions/:id/result. */}
-        <span className="inline-flex min-h-11.5 items-center justify-center rounded-[5px] border border-dashed border-[#c9c9bd] px-4 text-xs font-bold text-faint">
-          Results page coming soon
-        </span>
+        {sessionId && <Link className="inline-flex items-center rounded border px-4 text-xs font-bold" to={'/sessions/' + encodeURIComponent(sessionId) + '/result'}>View debate result</Link>}
         <Link
           to="/dashboard"
           className="inline-flex min-h-11.5 items-center justify-center rounded-[5px] bg-ink px-4 text-xs font-bold text-white transition-colors hover:bg-ink-hover"
