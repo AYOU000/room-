@@ -88,7 +88,8 @@ export class TranscriptBuffer {
   /** Server-only handoff. Incomplete capture and insufficient speech cannot be scored. */
   evaluationInput(): Segment[] | null {
     if (!this.frozen || !this.captureComplete) return null;
-    const final = this.copy().filter(segment => segment.isFinal);
+    const final = this.copy();
+    if (final.some(segment => !segment.isFinal || segment.startMs >= segment.endMs)) return null;
     const counts = new Map<string, number>();
     const words = new Intl.Segmenter(undefined, { granularity: 'word' });
     for (const segment of final) {

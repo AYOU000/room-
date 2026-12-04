@@ -84,7 +84,13 @@ services:
 
   backend:
     build: *api-build
-    environment: *api-env
+    environment:
+      <<: *api-env
+      EVALUATION_APPROVED: ${EVALUATION_APPROVED:-false}
+      EVALUATION_PROVIDER: ${EVALUATION_PROVIDER:-}
+      EVALUATION_MODEL: ${EVALUATION_MODEL:-}
+      EVALUATION_API_KEY: ${EVALUATION_API_KEY:-}
+      EVALUATION_CONSENT_VERSION: ${EVALUATION_CONSENT_VERSION:-}
     depends_on:
       migrate: {condition: service_completed_successfully}
       livekit: {condition: service_healthy}

@@ -1,4 +1,8 @@
 import { sessionEventSchema } from './room-contracts.js';
+import { EvaluationWorker } from './evaluation-worker.js';
+import { configuredProvider } from './evaluation-provider.js';
+import { PrismaEvaluationStore } from './evaluation-store.js';
+import { prepareInput, type Members } from './evaluation-contracts.js';
 import { z } from 'zod';
 import { randomUUID } from 'node:crypto';
 import { AccessToken, RoomServiceClient, TrackType, TrackSource } from 'livekit-server-sdk';
@@ -15,6 +19,8 @@ import type { Segment } from './transcript-buffer.js';
 import type { SecurityConfig } from './security-config.js';
 
 export function sessionRuntime(db: PrismaClient, service: PrismaRoomLifecycleService, config: SecurityConfig) {
+  const store = new PrismaEvaluationStore(db);
+  const worker = new EvaluationWorker(store, configuredProvider(), process.env.EVALUATION_CONSENT_VERSION);
   const internalUrl = process.env.LIVEKIT_INTERNAL_URL ?? 'http://livekit:7880';
   const rtcUrl = internalUrl.replace(/^http/, 'ws');
   const media = new RoomServiceClient(internalUrl, config.livekitApiKey, config.livekitApiSecret);
@@ -62,6 +68,12 @@ export function sessionRuntime(db: PrismaClient, service: PrismaRoomLifecycleSer
   }
   const preflightSchema = z.strictObject({ microphoneReady: z.boolean() });
   function routes(app: Express, authenticate: RequestHandler) {
+    app.get('/api/sessions/:sessionId/result', authenticate, async (req, res) => {
+      const sessionId = parseInput(uuidSchema, req.params.sessionId);
+      const userId = parseInput(uuidSchema, res.locals.authenticatedUserId);
+      parseInput(emptyBodySchema, req.query);
+      res.set('Cache-Control', 'private, no-store').json(await store.result(sessionId, userId));
+    });
     app.get('/api/sessions/:sessionId/transcript', authenticate, async (req, res) => {
       const id = parseInput(uuidSchema, req.params.sessionId);
       const user = res.locals.authenticatedUserId as string;
@@ -188,14 +200,19 @@ export function sessionRuntime(db: PrismaClient, service: PrismaRoomLifecycleSer
     void capture.connect(rtcUrl, () => asrToken(id));
   }
 
-  async function finishCapture(id: string, endedAt: Date | null): Promise<boolean> {
+  async function finishCapture(id: string, endedAt: Date | null, topic: string, members: Members | null) {
     const capture = captures.get(id);
-    if (!capture) return false;
-    if (endedAt) await capture.finish(endedAt.getTime());
-    const complete = !!endedAt && capture.buffer.captureComplete;
-    capture.dispose();
-    captures.delete(id);
-    return complete;
+    if (!capture) return { input: null, captureComplete: false };
+    try {
+      if (!endedAt || !members) return { input: null, captureComplete: false };
+      await capture.finish(endedAt.getTime());
+      const segments = capture.buffer.evaluationInput();
+      return { input: segments ? prepareInput(topic, segments, members) : null,
+        captureComplete: capture.buffer.captureComplete };
+    } finally {
+      capture.dispose();
+      captures.delete(id);
+    }
   }
 
   function onSessionState(snapshot: RoomSnapshot) {
@@ -209,6 +226,7 @@ export function sessionRuntime(db: PrismaClient, service: PrismaRoomLifecycleSer
 
   function shutdown() {
     stopped = true;
+    worker.shutdown();
     closeEvents?.();
     for (const capture of captures.values()) capture.dispose();
     captures.clear();
@@ -221,16 +239,10 @@ export function sessionRuntime(db: PrismaClient, service: PrismaRoomLifecycleSer
     busy = true;
     try {
       const now = new Date();
-      if (recoveryCutoff) {
-        await db.debateSession.updateMany({
-          where: { state: { in: ['ACTIVE', 'FINISHING'] }, startedAt: { lt: recoveryCutoff },
-            evaluationStatus: { in: ['PENDING', 'PROCESSING'] } },
-          data: { evaluationStatus: 'UNAVAILABLE', captureComplete: false },
-        });
-        recoveryCutoff = undefined;
-      }
-      const sessions = await db.debateSession.findMany({ where: { OR: [{ state: { in: ['WAITING', 'ACTIVE', 'FINISHING'] } }, { state: { in: ['ENDED', 'CANCELLED'] }, mediaClosed: false }] }, include: { room: true, participants: true } });
-      for (const session of sessions) {
+      await store.reconcile(recoveryCutoff);
+      recoveryCutoff = undefined;
+      const sessions = await db.debateSession.findMany({ where: { OR: [{ state: { in: ['WAITING', 'ACTIVE', 'FINISHING'] } }, { state: { in: ['ENDED', 'CANCELLED'] }, OR: [{ mediaClosed: false }, { evaluationStatus: 'PENDING' }] }] }, include: { room: true, participants: { orderBy: { slot: 'asc' } } } });
+      await Promise.all(sessions.map(async session => {
         try {
           if (session.state === 'WAITING' && session.room.inviteExpiresAt <= now) await service.cancelRoom(session.roomId, session.room.creatorId, now);
           if (session.state === 'ACTIVE' && session.endsAt && session.endsAt <= now) await service.endSession(session.id, 'TIMER', now);
@@ -265,12 +277,15 @@ export function sessionRuntime(db: PrismaClient, service: PrismaRoomLifecycleSer
           }
           current = await db.debateSession.findUniqueOrThrow({ where: { id: session.id } });
           if (['FINISHING', 'ENDED', 'CANCELLED'].includes(current.state)) {
-            const captureComplete = await finishCapture(session.id, current.state === 'FINISHING' ? current.endedAt : null);
-            // Persist only completion metadata. There is no scoring adapter in this release.
-            await db.debateSession.updateMany({
-              where: { id: session.id, evaluationStatus: 'PENDING' },
-              data: { evaluationStatus: 'UNAVAILABLE', captureComplete },
-            });
+            const ids = session.participants.map(p => p.userId);
+            const members: Members | null = ids.length === 2 ? [ids[0], ids[1]] : null;
+            const capture = await finishCapture(session.id, current.state === 'FINISHING' ? current.endedAt : null, current.topicSnapshot, members);
+            if (current.evaluationStatus === 'PENDING' && current.endedAt) {
+              const claimed = worker.submit({ sessionId: session.id, endedAt: current.endedAt,
+                captureComplete: capture.captureComplete, members }, capture.input);
+              capture.input = null;
+              await claimed;
+            }
             await media.deleteRoom(roomName(session.id)).catch(error => {
               if (error?.code !== 'not_found' && error?.status !== 404) throw error;
             });
@@ -284,11 +299,11 @@ export function sessionRuntime(db: PrismaClient, service: PrismaRoomLifecycleSer
           });
         } catch {
           // A failed media dependency cannot leave an active discussion running indefinitely.
-          await finishCapture(session.id, null);
+          await finishCapture(session.id, null, session.topicSnapshot, null);
           await service.endSession(session.id, 'SERVICE_FAILURE', now);
           if (session.state === 'FINISHING') await service.completeFinalization(session.id);
         }
-      }
+      }));
     } finally { busy = false; }
   }
   function attach(server: Server, verify: (header?: string) => Promise<string>) {
