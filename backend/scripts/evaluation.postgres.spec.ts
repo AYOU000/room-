@@ -3,6 +3,7 @@ import { PrismaClient } from '@prisma/client';
 import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest';
 import { exportJWK, generateKeyPair, SignJWT } from 'jose';
 import request from 'supertest';
+import { PrismaRoomLifecycleService } from '../src/room-lifecycle.js';
 import { RoomServiceClient } from 'livekit-server-sdk';
 import { PrismaEvaluationStore, type Claim } from '../src/evaluation-store.js';
 import { scoreOutput, type Members } from '../src/evaluation-contracts.js';
@@ -48,6 +49,27 @@ it('serializes concurrent claims, validates membership and rolls back both write
   await Promise.all([store.complete(ids[0],rows,signal),store.complete(ids[0],rows,signal)]);
   expect((await store.result(claim.sessionId,members[0])).participantResults).toHaveLength(2);
   expect(await db.evaluation.count({where:{sessionId:claim.sessionId}})).toBe(1);
+});
+it('preserves the scheduled deadline across timer and participant finish races', async () => {
+  const claim = await seed('ACTIVE');
+  const deadline = new Date(Date.now() - 1000);
+  await db.debateSession.update({where:{id:claim.sessionId},data:{endsAt:deadline}});
+  const service = new PrismaRoomLifecycleService(db);
+  await Promise.all([service.endSession(claim.sessionId,'TIMER',new Date()),
+    service.finishSession(claim.sessionId,members[0],new Date())]);
+  const repeated = await service.finishSession(claim.sessionId,members[1],new Date());
+  expect(repeated.session.endedAt).toEqual(deadline);
+  expect(repeated.session.state).toBe('finishing');
+  expect(await store.claim({...claim,endedAt:deadline,members:null})).toBeNull();
+  expect(await store.result(claim.sessionId,members[1])).toMatchObject({status:'unavailable',participantResults:[]});
+});
+it('recovers legacy processing metadata without a score or transcript row', async () => {
+  const claim = await seed();
+  await db.debateSession.update({where:{id:claim.sessionId},data:{evaluationStatus:'PROCESSING',state:'ENDED',mediaClosed:true}});
+  await store.reconcile(new Date());
+  const result = await store.result(claim.sessionId,members[0]);
+  expect(result).toMatchObject({status:'unavailable',failureCode:'INPUT_LOST',participantResults:[]});
+  expect(result.evaluatedAt).toBeTruthy();
 });
 it('rejects stale consent, missing input and expired claims', async () => {
   for (const [age,changes,reason] of [[0,{consentVersion:'old'},'CONSENT_REQUIRED'],[0,{members:null},'INPUT_INELIGIBLE'],[300001,{},'EXPIRED']] as const) {
