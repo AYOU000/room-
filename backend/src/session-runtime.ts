@@ -141,13 +141,13 @@ export function sessionRuntime(db: PrismaClient, service: PrismaRoomLifecycleSer
     return task;
   }
 
-  async function broadcast(id: string, type: 'session.state' | 'transcript.segment', payload: unknown) {
+  async function broadcast(id: string, type: 'session.state' | 'transcript.segment', readPayload: () => unknown) {
     if (![...clients.values()].some(subscription => subscription.session === id)) return;
     const row = await db.debateSession.update({ where: { id }, data: { eventSequence: { increment: 1 } }, select: { eventSequence: true } });
-    const event = JSON.stringify(sessionEventSchema.parse({
+    const envelope = {
       event_id: randomUUID(), session_id: id, type, sequence: row.eventSequence,
-      server_time: new Date().toISOString(), payload,
-    }));
+      server_time: new Date().toISOString(),
+    };
     await Promise.all([...clients].map(async ([socket, subscription]) => {
       if (subscription.session !== id || socket.readyState !== WebSocket.OPEN) return;
       try {
@@ -157,7 +157,12 @@ export function sessionRuntime(db: PrismaClient, service: PrismaRoomLifecycleSer
         if (type === 'transcript.segment' && (!publishable(session) || !captures.get(id)?.active)) return;
         if (socket.readyState !== WebSocket.OPEN || clients.get(socket) !== subscription) return;
         if (socket.bufferedAmount > 65536) socket.close(1013);
-        else socket.send(event, error => { if (error) socket.terminate(); });
+        else {
+          // Retain only the revision identifier while authentication or membership I/O is pending.
+          const payload = readPayload();
+          if (payload) socket.send(JSON.stringify(sessionEventSchema.parse({ ...envelope, payload })),
+            error => { if (error) socket.terminate(); });
+        }
       } catch {
         socket.close(1008);
       }
@@ -168,10 +173,10 @@ export function sessionRuntime(db: PrismaClient, service: PrismaRoomLifecycleSer
     const task = enqueue(id, async () => {
       if (![...clients.values()].some(subscription => subscription.session === id)) return;
       const snapshot = await service.readRoom(roomId, user, new Date());
-      await broadcast(id, 'session.state', {
+      await broadcast(id, 'session.state', () => ({
         ...snapshot,
         session: { ...snapshot.session, transcriptStatus: transcriptStatus(id) },
-      });
+      }));
     }, 64);
     return task ?? Promise.reject(new Error('Session delivery queue full'));
   }
@@ -181,10 +186,8 @@ export function sessionRuntime(db: PrismaClient, service: PrismaRoomLifecycleSer
         members.length !== 2) return;
     const capture = new LiveKitTranscription(id, members, startedAt.getTime(), endsAt.getTime(), openRecognizer,
       ({ segmentId, revision }: Segment) => {
-        const task = enqueue(id, async () => {
-          const segment = captures.get(id)?.buffer.revision(segmentId, revision);
-          if (segment) await broadcast(id, 'transcript.segment', segment);
-        }, 64);
+        const task = enqueue(id, () => broadcast(id, 'transcript.segment',
+          () => captures.get(id)?.buffer.revision(segmentId, revision)), 64);
         const reconnect = () => {
           for (const [socket, subscription] of clients) {
             if (subscription.session === id) socket.close(1013);

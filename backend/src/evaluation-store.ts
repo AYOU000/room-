@@ -72,14 +72,26 @@ export class PrismaEvaluationStore implements EvaluationStore {
 
   // ROOM's existing RTC owner is single-instance. A restarted owner cannot reconstruct old input.
   async reconcile(boot?: Date) {
-    const cutoff = new Date(Date.now() - retentionMs);
+    if (boot) {
+      const lost = { state: { in: ['ACTIVE','FINISHING','ENDED','CANCELLED'] },
+        evaluationStatus: { in: ['PENDING','PROCESSING'] },
+        OR: [{ startedAt: { lt: boot } }, { endedAt: { lte: boot } }],
+      } satisfies Prisma.DebateSessionWhereInput;
+      const sessions = await this.db.debateSession.findMany({ where: lost, select: { id: true } });
+      for (const { id } of sessions) await this.db.$transaction(async tx => {
+        const changed = await tx.debateSession.updateMany({ where: { ...lost, id },
+          data: { evaluationStatus: 'UNAVAILABLE', captureComplete: false } });
+        if (!changed.count) return;
+        const terminal = { status: 'UNAVAILABLE' as const, evaluatedAt: new Date(), failureCode: 'INPUT_LOST' };
+        await tx.evaluation.upsert({ where: { sessionId: id }, update: terminal,
+          create: { sessionId: id, rubricVersion, ...terminal } });
+      });
+      return;
+    }
     const orphaned = await this.db.evaluation.findMany({ where: { status: 'PROCESSING', session: {
-      endedAt: boot ? { lte: boot } : { lte: cutoff },
+      endedAt: { lte: new Date(Date.now() - retentionMs) },
     } }, select: { id: true } });
-    for (const row of orphaned) await this.finish(row.id, boot ? 'UNAVAILABLE' : 'FAILED', boot ? 'INPUT_LOST' : 'EXPIRED');
-    if (boot) await this.db.debateSession.updateMany({ where: { state: { in: ['ACTIVE','FINISHING','ENDED','CANCELLED'] },
-      evaluationStatus: 'PENDING', OR: [{ startedAt: { lt: boot } }, { endedAt: { lte: boot } }] },
-      data: { evaluationStatus: 'UNAVAILABLE', captureComplete: false } });
+    for (const row of orphaned) await this.finish(row.id, 'FAILED', 'EXPIRED');
   }
 
   async result(sessionId: string, userId: string) {
