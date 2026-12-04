@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { modelSchema, systemPrompt } from './evaluation-contracts.js';
+import { maxInputBytes, modelSchema, systemPrompt } from './evaluation-contracts.js';
 
 export interface EvaluationProvider {
   readonly modelId: string;
@@ -43,6 +43,7 @@ export function configuredProvider(env: NodeJS.ProcessEnv = process.env): Evalua
   if (env.EVALUATION_APPROVED !== 'true' || env.EVALUATION_PROVIDER !== 'openai' ||
       !env.EVALUATION_CONSENT_VERSION || !key?.trim() || !modelId || !/^[A-Za-z0-9._-]{1,128}$/.test(modelId)) return;
   return { modelId, async evaluate(input, signal) {
+    if (Buffer.byteLength(input) > maxInputBytes) throw new Error('INPUT_TOO_LARGE');
     const response = await fetch(endpoint, {
       method: 'POST', redirect: 'error', signal,
       headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },

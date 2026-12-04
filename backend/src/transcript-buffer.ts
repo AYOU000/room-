@@ -52,6 +52,8 @@ export class TranscriptBuffer {
       if (!valid(input, this.durationMs)) { this.markGap(); return null; }
       const old = this.segments.get(input.segmentId);
       if (old && this.segmentBindings.get(input.segmentId) !== binding) { this.markGap(); return null; }
+      if (old && input.revision >= old.revision && (input.revision === old.revision || (old.isFinal && input.isFinal)) &&
+          (old.text !== input.text || old.startMs !== input.startMs || old.endMs !== input.endMs || old.isFinal !== input.isFinal)) this.markGap();
       if (old && (old.isFinal || input.revision <= old.revision)) return null;
       if (old && input.startMs !== old.startMs) { this.markGap(); return null; }
       const next = this.used - (old ? bytes(old.text) : 0) + bytes(input.text);
@@ -91,8 +93,11 @@ export class TranscriptBuffer {
     const final = this.copy();
     if (final.some(segment => !segment.isFinal || segment.startMs >= segment.endMs)) return null;
     const counts = new Map<string, number>();
+    const lastEnd = new Map<string, number>();
     const words = new Intl.Segmenter(undefined, { granularity: 'word' });
     for (const segment of final) {
+      if (segment.startMs < (lastEnd.get(segment.participantId) ?? 0)) return null;
+      lastEnd.set(segment.participantId, segment.endMs);
       const count = [...words.segment(segment.text)].filter(word => word.isWordLike).length;
       counts.set(segment.participantId, (counts.get(segment.participantId) ?? 0) + count);
     }

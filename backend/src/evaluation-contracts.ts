@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { Segment } from './transcript-buffer.js';
 
 export const rubricVersion = 'v0.1';
+export const maxInputBytes = 96 * 1024;
 export const assessmentNotice = 'AI assessment of debate content. Scores and feedback can be wrong.';
 export const feedbackOptions = [
   'State the main claim more clearly.',
@@ -45,7 +46,7 @@ export function prepareInput(topic: string, segments: Segment[], members: Member
     speech.push({ speaker: index === 0 ? 'speaker1' : 'speaker2', text: segment.text });
   }
   const data = JSON.stringify({ topic, speech });
-  return Buffer.byteLength(data) <= 96 * 1024 ? data : null;
+  return Buffer.byteLength(data) <= maxInputBytes ? data : null;
 }
 
 export const failureCodes = z.enum(['INPUT_INELIGIBLE','INPUT_LOST','PROVIDER_DISABLED','CONSENT_REQUIRED',
