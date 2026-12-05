@@ -15,7 +15,7 @@ const reasonText: Record<EndReason, { title: string; body: string }> = {
   },
 };
 
-export function DebateEnded({ reason, topic }: { reason: EndReason; topic: string }) {
+export function DebateEnded({ reason, topic, sessionId }: { reason: EndReason; topic: string; sessionId: string }) {
   const text = reasonText[reason];
 
   return (
@@ -46,13 +46,15 @@ export function DebateEnded({ reason, topic }: { reason: EndReason; topic: strin
       </div>
 
       <div className="mt-8 flex flex-col justify-center gap-2.5 sm:flex-row">
-        {/* Result page not built yet; this becomes a link to /sessions/:id/result. */}
-        <span className="inline-flex min-h-11.5 items-center justify-center rounded-[5px] border border-dashed border-[#c9c9bd] px-4 text-xs font-bold text-faint">
-          Results page coming soon
-        </span>
+        <Link
+          to={`/results/${encodeURIComponent(sessionId)}`}
+          className="inline-flex min-h-11.5 items-center justify-center rounded-[5px] bg-ink px-4 text-xs font-bold text-white transition-colors hover:bg-ink-hover"
+        >
+          View results
+        </Link>
         <Link
           to="/dashboard"
-          className="inline-flex min-h-11.5 items-center justify-center rounded-[5px] bg-ink px-4 text-xs font-bold text-white transition-colors hover:bg-ink-hover"
+          className="inline-flex min-h-11.5 items-center justify-center rounded-[5px] border border-line px-4 text-xs font-bold transition-colors hover:bg-surface"
         >
           Back to dashboard
         </Link>
