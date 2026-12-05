@@ -4,7 +4,7 @@ import { retentionMs, type Claim, type EvaluationStore } from './evaluation-stor
 
 type Job = {
   sessionId: string; deadline: number; input: string | null; members: Members; id?: string;
-  controller: AbortController; timer: NodeJS.Timeout; running: boolean; attempted: boolean;
+  controller: AbortController; timer: NodeJS.Timeout; running: boolean; inFlight: boolean; attempted: boolean;
 };
 const requestMs = 60_000;
 const concurrency = 2;
@@ -12,7 +12,7 @@ const capacity = concurrency + 8;
 
 export class EvaluationWorker {
   private readonly jobs = new Map<string, Job>();
-  private calls = 0;
+  private slots = 0;
   private stopped = false;
   constructor(private readonly store: EvaluationStore, private readonly provider?: EvaluationProvider,
     private readonly consentVersion?: string) {}
@@ -21,12 +21,12 @@ export class EvaluationWorker {
   submit(request: Claim, input: string | null): Promise<void> {
     if (this.jobs.has(request.sessionId)) return Promise.resolve();
     const deadline = +request.endedAt + retentionMs;
-    const unavailable: FailureCode | undefined = !input || !request.members ? 'INPUT_INELIGIBLE' : !this.provider ? 'PROVIDER_DISABLED' :
+    const unavailable: FailureCode | undefined = !request.captureComplete || !input || !request.members ? 'INPUT_INELIGIBLE' : !this.provider ? 'PROVIDER_DISABLED' :
       this.stopped ? 'INPUT_LOST' : deadline <= Date.now() ? 'EXPIRED' : this.jobs.size >= capacity ? 'QUEUE_FULL' : undefined;
     const claim = { ...request, modelId: this.provider?.modelId, consentVersion: this.consentVersion, unavailable };
     if (unavailable || !request.members) return this.store.claim(claim).then(() => {});
     const job: Job = { sessionId: request.sessionId, members: request.members, input, deadline, controller: new AbortController(),
-      running: false, attempted: false, timer: setTimeout(() => this.cancel(job, 'EXPIRED'), deadline - Date.now()) };
+      running: false, inFlight: false, attempted: false, timer: setTimeout(() => this.cancel(job, 'EXPIRED'), deadline - Date.now()) };
     job.timer.unref();
     this.jobs.set(job.sessionId, job);
     return this.claim(job, claim);
@@ -64,15 +64,24 @@ export class EvaluationWorker {
 
   private pump() {
     if (this.stopped) return;
-    let running = [...this.jobs.values()].filter(j => j.running).length;
     for (const job of this.jobs.values()) {
-      if (running >= concurrency || this.calls >= concurrency) break;
+      if (this.slots >= concurrency) break;
       if (!job.id || job.running || job.controller.signal.aborted) continue;
       job.running = true;
-      running++;
-      void this.run(job).catch(() => {}).finally(() => this.pump());
+      this.slots++;
+      void this.run(job).catch(() => {}).finally(() => {
+        job.running = false;
+        this.releaseSlotIfIdle(job);
+      });
     }
   }
+  // Hold one slot across retries and until even an aborted transport has settled.
+  private releaseSlotIfIdle(job: Job) {
+    if (job.running || job.inFlight) return;
+    this.slots--;
+    this.pump();
+  }
+
   private async attempt(job: Job) {
     if (!job.input || Date.now() >= job.deadline) throw new Error('EXPIRED');
     const controller = new AbortController();
@@ -87,15 +96,21 @@ export class EvaluationWorker {
     try {
       signal.throwIfAborted();
       job.attempted = true;
-      this.calls++;
+      job.inFlight = true;
       // An uncooperative provider keeps its physical slot until settlement, even after a logical timeout.
       const call = Promise.resolve().then(() => {
         signal.throwIfAborted();
         return this.provider!.evaluate(job.input!, signal);
-      }).finally(() => { this.calls--; this.pump(); });
+      }).finally(() => {
+        job.inFlight = false;
+        this.releaseSlotIfIdle(job);
+      });
       const raw = await Promise.race([call, aborted]);
       if (Date.now() >= expires) throw new Error('PROVIDER_TIMEOUT');
       try { return scoreOutput(raw, job.members); } catch { throw new InvalidOutput(); }
+    } catch (error) {
+      if (error instanceof TransientProviderError && Date.now() >= expires) throw new Error('PROVIDER_TIMEOUT');
+      throw error;
     } finally {
       clearTimeout(timeout);
       signal.removeEventListener('abort', rejectAbort!);

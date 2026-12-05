@@ -24,7 +24,7 @@ export class PrismaEvaluationStore implements EvaluationStore {
           !['FINISHING','ENDED','CANCELLED'].includes(session.state) || +session.endedAt !== +request.endedAt) return null;
       let reason = request.unavailable;
       if (+session.endedAt + retentionMs <= Date.now()) reason = 'EXPIRED';
-      else if (!reason && (session.state === 'CANCELLED' || session.participants.length !== 2 ||
+      else if (!reason && (!request.captureComplete || session.state === 'CANCELLED' || session.participants.length !== 2 ||
         !session.participants.every((p,i) => p.userId === request.members?.[i]))) reason = 'INPUT_INELIGIBLE';
       else if (!reason && (!request.consentVersion || session.participants.some(p =>
         !p.consentAt || !p.isReady || p.consentVersion !== request.consentVersion))) reason = 'CONSENT_REQUIRED';

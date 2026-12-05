@@ -159,3 +159,80 @@ it('records unavailable configuration without a provider call', async () => {
   expect(h.store.claim.mock.lastCall![0].unavailable).toBe('PROVIDER_DISABLED');
   expect(h.store.complete).not.toHaveBeenCalled();
 });
+
+it('reserves the retry slot while another provider ignores expiry', async () => {
+  vi.useFakeTimers();
+  let rejectFirstAttempt!: (error: Error) => void;
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  let active = 0;
+  let peak = 0;
+  let attempt = 0;
+  const h = harness(vi.fn(async (input: string) => {
+    active++;
+    peak = Math.max(peak,active);
+    try {
+      if (input === 'retry' && ++attempt === 1) {
+        await new Promise<void>((_, reject) => { rejectFirstAttempt = reject; });
+      }
+      await gate;
+      return fixtureScores();
+    } finally { active--; }
+  }));
+  await h.worker.submit(h.request(299000),'slow');
+  await h.worker.submit(h.request(),'retry');
+  await h.worker.submit(h.request(),'waiting');
+  await vi.advanceTimersByTimeAsync(1000);
+  rejectFirstAttempt(new TransientProviderError());
+  await vi.advanceTimersByTimeAsync(0);
+  release();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(attempt).toBe(2);
+  expect(h.store.complete).toHaveBeenCalledTimes(2);
+  expect(peak).toBe(2);
+});
+
+it('rejects a handoff flagged as incomplete even when it contains text', async () => {
+  const h = harness();
+  await h.worker.submit({...h.request(),captureComplete:false},'{}');
+  expect(h.store.claim.mock.lastCall![0].unavailable).toBe('INPUT_INELIGIBLE');
+  expect(h.evaluate).not.toHaveBeenCalled();
+});
+
+it.each(['qwen','deepseek'] as const)('exercises the %s JSON-mode wire contract and validates its returned scores',async vendor => {
+  const adapter = configuredProvider({...config,EVALUATION_PROVIDER:vendor,EVALUATION_QWEN_WORKSPACE:'ws-demo'})!;
+  const reply = (content: string) => Response.json({ choices:[{index:0,finish_reason:'stop',
+    message:{role:'assistant',content,reasoning_content:null}}],usage:{completion_tokens:90}});
+  const bad = fixtureScores();
+  Object.assign(bad.participants[0],{winner:true});
+  const transport = vi.fn().mockResolvedValueOnce(reply(JSON.stringify(fixtureScores())))
+    .mockResolvedValueOnce(reply(JSON.stringify(bad))).mockResolvedValueOnce(reply(''));
+  vi.stubGlobal('fetch',transport);
+  const input = JSON.stringify({topic:'Library hours',speech:[{speaker:'speaker1',text:attacks[0]}]});
+  const signal = new AbortController().signal;
+  const output = scoreOutput(await adapter.evaluate(input,signal),members);
+  expect(output.map(row => row.total)).toEqual([76,76]);
+  const [url,init] = transport.mock.calls[0];
+  expect(url).toBe(vendor === 'qwen'
+    ? 'https://ws-demo.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1/chat/completions'
+    : 'https://api.deepseek.com/chat/completions');
+  expect(init).toMatchObject({method:'POST',redirect:'error',signal,headers:{Authorization:'Bearer synthetic'}});
+  const payload = JSON.parse(init.body);
+  expect(payload).toEqual({model:config.EVALUATION_MODEL,max_tokens:1000,response_format:{type:'json_object'},
+    ...(vendor === 'qwen' ? {enable_thinking:false} : {thinking:{type:'disabled'}}),
+    messages:[{role:'system',content:expect.stringContaining('JSON object')},{role:'user',content:input}]});
+  expect(payload.messages[0].content).toContain(feedbackOptions[0]);
+  expect(payload.messages[0].content).not.toContain(attacks[0]);
+  const invalid = await adapter.evaluate(input,signal);
+  expect(() => scoreOutput(invalid,members)).toThrow();
+  await expect(adapter.evaluate(input,signal)).rejects.toThrow(InvalidOutput);
+});
+it.each(['','attacker.example','abc/path','bad@host','x'.repeat(64)])('rejects invalid Qwen workspace %j', workspace => {
+  expect(configuredProvider({...config,EVALUATION_PROVIDER:'qwen',EVALUATION_QWEN_WORKSPACE:workspace})).toBeUndefined();
+});
+it('fails closed for unsupported providers and classifies an interrupted response stream as transient', async () => {
+  expect(configuredProvider({...config,EVALUATION_PROVIDER:'other'})).toBeUndefined();
+  const stream = new ReadableStream({start(c) { c.error(new TypeError('connection reset')); }});
+  vi.stubGlobal('fetch',vi.fn().mockResolvedValue(new Response(stream)));
+  await expect(configuredProvider(config)!.evaluate('{}',new AbortController().signal)).rejects.toThrow(TransientProviderError);
+});

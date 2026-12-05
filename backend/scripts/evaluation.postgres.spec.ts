@@ -72,7 +72,7 @@ it('recovers legacy processing metadata without a score or transcript row', asyn
   expect(result.evaluatedAt).toBeTruthy();
 });
 it('rejects stale consent, missing input and expired claims', async () => {
-  for (const [age,changes,reason] of [[0,{consentVersion:'old'},'CONSENT_REQUIRED'],[0,{members:null},'INPUT_INELIGIBLE'],[300001,{},'EXPIRED']] as const) {
+  for (const [age,changes,reason] of [[0,{consentVersion:'old'},'CONSENT_REQUIRED'],[0,{members:null},'INPUT_INELIGIBLE'],[0,{captureComplete:false},'INPUT_INELIGIBLE'],[300001,{},'EXPIRED']] as const) {
     const claim = await seed('FINISHING',age);
     expect(await store.claim({...claim,...changes})).toBeNull();
     expect(await store.result(claim.sessionId,members[0])).toMatchObject({status:'unavailable',failureCode:reason,participantResults:[]});
