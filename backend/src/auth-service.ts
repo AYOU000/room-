@@ -1,4 +1,4 @@
-import crypto from "node:crypto";
+﻿import crypto from "node:crypto";
 import { SignJWT, jwtVerify } from "jose";
 import type { PrismaClient } from "@prisma/client";
 import { AppError } from "./security-errors.js";
@@ -61,6 +61,7 @@ export interface PublicUser {
   id: string;
   email: string;
   displayName: string;
+  avatarUrl: string | null;
   createdAt: string;
 }
 
@@ -76,6 +77,7 @@ export interface StoredUserRecord {
   id: string;
   emailNormalized: string | null;
   displayName: string | null;
+  avatarUrl?: string | null;
   passwordHash: string | null;
   createdAt: Date;
 }
@@ -95,6 +97,10 @@ export interface AuthStore {
   createUser(data: { emailNormalized: string; displayName: string; passwordHash: string }): Promise<StoredUserRecord>;
   findUserByEmail(emailNormalized: string): Promise<StoredUserRecord | null>;
   findUserById(id: string): Promise<StoredUserRecord | null>;
+  updateUser?(
+    id: string,
+    data: { displayName?: string; avatarUrl?: string | null },
+  ): Promise<StoredUserRecord | null>;
   createRefreshToken(data: {
     userId: string;
     tokenHash: string;
@@ -133,6 +139,22 @@ export class PrismaAuthStore implements AuthStore {
 
   async findUserById(id: string): Promise<StoredUserRecord | null> {
     return this.prisma.user.findUnique({ where: { id } });
+  }
+
+  async updateUser(
+    id: string,
+    data: { displayName?: string; avatarUrl?: string | null },
+  ): Promise<StoredUserRecord | null> {
+    const updateData: { displayName?: string; avatarUrl?: string | null } = {};
+    if (data.displayName !== undefined) updateData.displayName = data.displayName;
+    if (data.avatarUrl !== undefined) updateData.avatarUrl = data.avatarUrl;
+    try {
+      return await this.prisma.user.update({ where: { id }, data: updateData });
+    } catch (error) {
+      const code = typeof error === "object" && error !== null && "code" in error ? error.code : undefined;
+      if (code === "P2025") return null;
+      throw error;
+    }
   }
 
   async createRefreshToken(data: {
@@ -252,6 +274,7 @@ function toPublicUser(row: StoredUserRecord): PublicUser {
     id: row.id,
     email: row.emailNormalized ?? "",
     displayName: row.displayName ?? "Participant",
+    avatarUrl: row.avatarUrl ?? null,
     createdAt: row.createdAt.toISOString(),
   };
 }
@@ -383,6 +406,21 @@ export class AuthService {
     const user = await this.store.findUserById(userId);
     if (!user) throw new AppError(401, "UNAUTHENTICATED");
     return toPublicUser(user);
+  }
+
+  async updateProfile(
+    userId: string,
+    input: { displayName?: string; avatarUrl?: string | null },
+  ): Promise<PublicUser> {
+    if (!this.store.updateUser) {
+      throw new AppError(503, "SERVICE_UNAVAILABLE");
+    }
+    const patch: { displayName?: string; avatarUrl?: string | null } = {};
+    if (input.displayName !== undefined) patch.displayName = input.displayName.trim();
+    if (input.avatarUrl !== undefined) patch.avatarUrl = input.avatarUrl;
+    const updated = await this.store.updateUser(userId, patch);
+    if (!updated) throw new AppError(401, "UNAUTHENTICATED");
+    return toPublicUser(updated);
   }
 
   private async issueSession(user: StoredUserRecord): Promise<AuthSessionResult> {

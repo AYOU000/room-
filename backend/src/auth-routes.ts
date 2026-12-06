@@ -2,7 +2,8 @@
 import { Router, type Request, type RequestHandler, type Response } from "express";
 import { z } from "zod";
 import { AppError } from "./security-errors.js";
-import { registrationSchema, validateBody } from "./security-validation.js";
+import { csrfProtection } from "./security-http.js";
+import { profileUpdateSchema, registrationSchema, validateBody } from "./security-validation.js";
 import type { AuthService } from "./auth-service.js";
 
 const REFRESH_COOKIE_NAME = "room_refresh_token";
@@ -92,10 +93,15 @@ function verifyDoubleSubmitCsrf(req: Request): void {
 export function createAuthRouter(options: {
   authService: AuthService;
   authenticate: RequestHandler;
+  allowedOrigins: readonly string[];
   secureCookies: boolean;
 }): Router {
   const router = Router();
-  const { authService, authenticate, secureCookies } = options;
+  const { authService, authenticate, allowedOrigins, secureCookies } = options;
+  const guardRefreshCsrf = csrfProtection({
+    allowedOrigins,
+    expectedToken: (locals) => locals.expectedCsrfToken as string | undefined,
+  });
 
   router.post("/api/auth/register", validateBody(registrationSchema), async (req, res, next) => {
     try {
@@ -129,9 +135,11 @@ export function createAuthRouter(options: {
     }
   });
 
-  router.post("/api/auth/refresh", async (req: Request, res, next) => {
+  router.post("/api/auth/refresh", (req, res, next) => {
+    res.locals.expectedCsrfToken = parseCookie(req.headers.cookie, CSRF_COOKIE_NAME);
+    guardRefreshCsrf(req, res, next);
+  }, async (req: Request, res, next) => {
     try {
-      verifyDoubleSubmitCsrf(req);
       const rawToken = parseCookie(req.headers.cookie, REFRESH_COOKIE_NAME);
       if (!rawToken) throw new AppError(401, "UNAUTHENTICATED");
       const result = await authService.refresh(rawToken);
@@ -151,9 +159,11 @@ export function createAuthRouter(options: {
     }
   });
 
-  router.post("/api/auth/logout", async (req: Request, res, next) => {
+  router.post("/api/auth/logout", (req, res, next) => {
+    res.locals.expectedCsrfToken = parseCookie(req.headers.cookie, CSRF_COOKIE_NAME);
+    guardRefreshCsrf(req, res, next);
+  }, async (req: Request, res, next) => {
     try {
-      verifyDoubleSubmitCsrf(req);
       const rawRefreshToken = parseCookie(req.headers.cookie, REFRESH_COOKIE_NAME);
       let familyId: string | undefined;
       const authHeader = req.get("authorization");
@@ -181,6 +191,17 @@ export function createAuthRouter(options: {
       const userId = res.locals.authenticatedUserId as string | undefined;
       if (!userId) throw new AppError(401, "UNAUTHENTICATED");
       const user = await authService.getUserById(userId);
+      res.status(200).json({ user });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.patch("/api/auth/me", authenticate, validateBody(profileUpdateSchema), async (req, res, next) => {
+    try {
+      const userId = res.locals.authenticatedUserId as string | undefined;
+      if (!userId) throw new AppError(401, "UNAUTHENTICATED");
+      const user = await authService.updateProfile(userId, req.body);
       res.status(200).json({ user });
     } catch (error) {
       next(error);

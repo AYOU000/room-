@@ -1,4 +1,4 @@
-import { LobbyPage } from "../pages/LobbyPage";
+﻿import { LobbyPage } from "../pages/LobbyPage";
 import type { ReactNode } from "react";
 import type { RouteObject } from "react-router";
 import { AppShell } from "../components/AppShell";
@@ -8,6 +8,7 @@ import { DashboardPage } from "../pages/DashboardPage";
 import { HistoryPage } from "../pages/HistoryPage";
 import { HomePage } from "../pages/HomePage";
 import { LobbyPreviewPage } from "../pages/LobbyPreviewPage";
+import { LoginPage } from "../pages/LoginPage";
 import { NotFoundPage } from "../pages/NotFoundPage";
 import { ResultsPage } from "../pages/ResultsPage";
 
@@ -18,6 +19,8 @@ export const routes: RouteObject[] = [
     element: <AppShell />,
     children: [
       { index: true, element: guard(<HomePage />) },
+      { path: "login", element: guard(<LoginPage />) },
+      { path: "account", element: guard(<LoginPage />) },
       { path: "lobby", element: guard(<LobbyPage />) },
       { path: "lobby/preview", element: guard(<LobbyPreviewPage />) },
       { path: "dashboard", element: guard(<DashboardPage />) },
