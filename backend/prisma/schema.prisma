@@ -38,26 +38,51 @@ enum EvaluationStatus {
 }
 
 model User {
-  id        String   @id @default(uuid()) @db.Uuid
-  createdAt DateTime @default(now())
+  id              String   @id @default(uuid()) @db.Uuid
+  emailNormalized String?  @unique @db.VarChar(254)
+  displayName     String?  @db.VarChar(50)
+  passwordHash    String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @default(now()) @updatedAt
 
-  roomsCreated Room[] @relation("RoomCreator")
-  participants SessionParticipant[]
+  roomsCreated  Room[]               @relation("RoomCreator")
+  participants  SessionParticipant[]
+  refreshTokens RefreshToken[]
 
   @@map("users")
 }
 
+model RefreshToken {
+  id           String    @id @default(uuid()) @db.Uuid
+  userId       String    @db.Uuid
+  tokenHash    String    @unique @db.VarChar(64)
+  familyId     String    @db.Uuid
+  expiresAt    DateTime
+  usedAt       DateTime?
+  revokedAt    DateTime?
+  replacedById String?   @db.Uuid
+  createdAt    DateTime  @default(now())
+
+  user       User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  replacedBy RefreshToken?  @relation("RefreshTokenRotation", fields: [replacedById], references: [id], onDelete: SetNull)
+  replaces   RefreshToken[] @relation("RefreshTokenRotation")
+
+  @@index([userId])
+  @@index([familyId])
+  @@map("refresh_tokens")
+}
+
 model Room {
-  id             String     @id @default(uuid()) @db.Uuid
-  creatorId      String     @db.Uuid
-  title          String     @db.VarChar(200)
-  description    String?    @db.VarChar(2000)
-  inviteCodeHash String     @unique @db.VarChar(64)
+  id              String     @id @default(uuid()) @db.Uuid
+  creatorId       String     @db.Uuid
+  title           String     @db.VarChar(200)
+  description     String?    @db.VarChar(2000)
+  inviteCodeHash  String     @unique @db.VarChar(64)
   inviteExpiresAt DateTime
   durationSeconds Int
-  status         RoomStatus @default(WAITING)
-  createdAt      DateTime   @default(now())
-  updatedAt      DateTime   @updatedAt
+  status          RoomStatus @default(WAITING)
+  createdAt       DateTime   @default(now())
+  updatedAt       DateTime   @updatedAt
 
   creator User           @relation("RoomCreator", fields: [creatorId], references: [id], onDelete: Restrict)
   session DebateSession?
@@ -67,21 +92,21 @@ model Room {
 }
 
 model DebateSession {
-  id                 String            @id @default(uuid()) @db.Uuid
-  roomId             String            @unique @db.Uuid
-  topicSnapshot      String            @db.VarChar(200)
-  durationSeconds   Int
-  state              SessionState      @default(WAITING)
-  endReason          SessionEndReason?
-  startedAt          DateTime?
-  endsAt             DateTime?
-  endedAt            DateTime?
-  evaluationStatus   EvaluationStatus  @default(PENDING)
-  eventSequence      Int               @default(0)
-  mediaClosed        Boolean           @default(false)
+  id                  String            @id @default(uuid()) @db.Uuid
+  roomId              String            @unique @db.Uuid
+  topicSnapshot       String            @db.VarChar(200)
+  durationSeconds     Int
+  state               SessionState      @default(WAITING)
+  endReason           SessionEndReason?
+  startedAt           DateTime?
+  endsAt              DateTime?
+  endedAt             DateTime?
+  evaluationStatus    EvaluationStatus  @default(PENDING)
+  eventSequence       Int               @default(0)
+  mediaClosed         Boolean           @default(false)
   mediaGrantExpiresAt DateTime?
-  captureComplete    Boolean           @default(false)
-  createdAt          DateTime          @default(now())
+  captureComplete     Boolean           @default(false)
+  createdAt           DateTime          @default(now())
 
   room         Room                 @relation(fields: [roomId], references: [id], onDelete: Cascade)
   participants SessionParticipant[]
@@ -91,18 +116,18 @@ model DebateSession {
 }
 
 model SessionParticipant {
-  id             String   @id @default(uuid()) @db.Uuid
-  sessionId      String   @db.Uuid
-  userId         String   @db.Uuid
-  slot           Int
-  consentAt      DateTime?
-  consentVersion String?  @db.VarChar(64)
-  isReady        Boolean  @default(false)
-  microphoneReady Boolean @default(false)
-  audioObservedAt DateTime?
+  id                 String    @id @default(uuid()) @db.Uuid
+  sessionId          String    @db.Uuid
+  userId             String    @db.Uuid
+  slot               Int
+  consentAt          DateTime?
+  consentVersion     String?   @db.VarChar(64)
+  isReady            Boolean   @default(false)
+  microphoneReady    Boolean   @default(false)
+  audioObservedAt    DateTime?
   disconnectDeadline DateTime?
-  audioConnected Boolean  @default(false)
-  joinedAt       DateTime @default(now())
+  audioConnected     Boolean   @default(false)
+  joinedAt           DateTime  @default(now())
 
   session DebateSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
   user    User          @relation(fields: [userId], references: [id], onDelete: Restrict)
