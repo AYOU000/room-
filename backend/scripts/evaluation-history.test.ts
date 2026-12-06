@@ -4,7 +4,9 @@ import type { RequestHandler } from "express";
 import type { PrismaClient } from "@prisma/client";
 import { createApp } from "../src/app.js";
 import {
+  getFrontendSessionResultForUser,
   getSessionResultForUser,
+  listFrontendHistoryForUser,
   listUserHistory,
   persistEvaluationTransaction,
 } from "../src/evaluation-history.js";
@@ -20,7 +22,8 @@ function createFakeDb() {
     startedAt: Date | null;
     endedAt: Date | null;
     createdAt: Date;
-    participants: Array<{ id: string; userId: string; slot: number }>;
+    captureComplete?: boolean;
+    participants: Array<{ id: string; userId: string; slot: number; displayName?: string }>;
   }>();
 
   const evaluations = new Map<string, {
@@ -190,16 +193,33 @@ function createFakeDb() {
           .filter((s) => s.participants.some((p) => p.userId === uid))
           .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
           .slice(skip, skip + take);
-        return matched.map((s) => ({
-          id: s.id,
-          topicSnapshot: s.topicSnapshot,
-          state: s.state,
-          evaluationStatus: s.evaluationStatus,
-          startedAt: s.startedAt,
-          endedAt: s.endedAt,
-          durationSeconds: s.durationSeconds,
-          _count: { participants: s.participants.length },
-        }));
+        return matched.map((s) => {
+          const ev = evaluations.get(s.id) ?? null;
+          return {
+            id: s.id,
+            topicSnapshot: s.topicSnapshot,
+            state: s.state,
+            evaluationStatus: s.evaluationStatus,
+            startedAt: s.startedAt,
+            endedAt: s.endedAt,
+            durationSeconds: s.durationSeconds,
+            createdAt: s.createdAt,
+            captureComplete: s.captureComplete ?? true,
+            _count: { participants: s.participants.length },
+            participants: s.participants.map((p) => ({
+              id: p.id,
+              userId: p.userId,
+              slot: p.slot,
+              user: { displayName: p.displayName ?? null },
+            })),
+            evaluation: ev
+              ? {
+                  ...ev,
+                  participantResults: participantResults.filter((pr) => pr.evaluationId === ev.id),
+                }
+              : null,
+          };
+        });
       },
       findUnique: async ({ where }: { where: { id: string } }) => {
         const s = sessions.get(where.id);
@@ -207,7 +227,11 @@ function createFakeDb() {
         const ev = evaluations.get(s.id) ?? null;
         return {
           ...s,
-          participants: s.participants,
+          captureComplete: s.captureComplete ?? true,
+          participants: s.participants.map((p) => ({
+            ...p,
+            user: { displayName: p.displayName ?? null },
+          })),
           evaluation: ev
             ? {
                 ...ev,
@@ -316,6 +340,84 @@ describe("evaluation persistence, history, and session results", () => {
         claimChecks: [],
       }),
     ).rejects.toMatchObject({ status: 409, code: "STATE_CONFLICT" });
+  });
+
+
+  it("maps completed evaluations to frontend history and results view models", async () => {
+    const db = createFakeDb();
+    const sessionId = crypto.randomUUID();
+    const user1 = crypto.randomUUID();
+    const user2 = crypto.randomUUID();
+    const p1Id = crypto.randomUUID();
+    const p2Id = crypto.randomUUID();
+
+    db.sessions.set(sessionId, {
+      id: sessionId,
+      topicSnapshot: "Should debates have strict time limits?",
+      durationSeconds: 300,
+      state: "ENDED",
+      evaluationStatus: "PENDING",
+      startedAt: new Date("2026-12-06T14:00:00.000Z"),
+      endedAt: new Date("2026-12-06T14:05:00.000Z"),
+      createdAt: new Date("2026-12-06T13:59:00.000Z"),
+      captureComplete: false,
+      participants: [
+        { id: p1Id, userId: user1, slot: 1, displayName: "Enima" },
+        { id: p2Id, userId: user2, slot: 2, displayName: "OpponentBot" },
+      ],
+    });
+
+    await persistEvaluationTransaction(db.prisma, {
+      sessionId,
+      status: "COMPLETED",
+      rubricVersion: "v1.0",
+      modelId: "evaluator-model",
+      summaryFeedback: "Solid structure.",
+      participantResults: [
+        { participantId: p1Id, subscore1: 20, subscore2: 22, subscore3: 19, subscore4: 21, feedback: "Good." },
+        { participantId: p2Id, subscore1: 18, subscore2: 20, subscore3: 21, subscore4: 17, feedback: "Fair." },
+      ],
+      claimChecks: [
+        {
+          participantId: p1Id,
+          claimParaphrase: "Time caps improve focus.",
+          verdict: "SUPPORTED",
+          sources: [{ title: "Rulebook", url: "https://example.invalid/rules" }],
+        },
+      ],
+    });
+
+    const historyPage = await listFrontendHistoryForUser(db.prisma, user1, 1, 10);
+    expect(historyPage.totalEntries).toBe(1);
+    expect(historyPage.totalPages).toBe(1);
+    expect(historyPage.entries[0]).toMatchObject({
+      sessionId,
+      topic: "Should debates have strict time limits?",
+      durationMinutes: 5,
+      opponentName: "OpponentBot",
+      status: "completed",
+      evaluation: "completed",
+      scores: { you: 82, opponent: 76 },
+    });
+
+    const frontendResult = await getFrontendSessionResultForUser(db.prisma, sessionId, user1);
+    expect(frontendResult.state).toBe("completed");
+    if (frontendResult.state === "completed") {
+      expect(frontendResult.incompleteCapture).toBe(true);
+      expect(frontendResult.participants[0]).toMatchObject({
+        participantId: p1Id,
+        displayName: "Enima",
+        isYou: true,
+        total: 82,
+      });
+      expect(frontendResult.participants[0]?.subscores).toHaveLength(4);
+      expect(frontendResult.claims[0]).toMatchObject({
+        participantId: p1Id,
+        text: "Time caps improve focus.",
+        label: "supported",
+        source: { title: "Rulebook", url: "https://example.invalid/rules" },
+      });
+    }
   });
 
   it("rejects duplicate participantIds in participantResults and non-completed result states return null", async () => {
