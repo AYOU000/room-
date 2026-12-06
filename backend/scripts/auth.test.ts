@@ -178,14 +178,17 @@ describe("Auth & Sessions (FR-01, FR-02, FR-03, SEC-03, SEC-04)", () => {
       });
     expect(reg.status).toBe(201);
     const firstCookie = cookieFrom(reg.headers["set-cookie"]);
+    const firstCsrf = reg.body.csrfToken as string;
 
     const rotated = await request(app)
       .post("/api/auth/refresh")
       .set("Origin", "http://localhost:5173")
       .set("Cookie", firstCookie)
+      .set("x-csrf-token", firstCsrf)
       .send({});
     expect(rotated.status).toBe(200);
     const secondCookie = cookieFrom(rotated.headers["set-cookie"]);
+    const secondCsrf = rotated.body.csrfToken as string;
     const secondAccess = rotated.body.accessToken as string;
     expect(secondCookie).not.toBe(firstCookie);
 
@@ -194,6 +197,7 @@ describe("Auth & Sessions (FR-01, FR-02, FR-03, SEC-03, SEC-04)", () => {
       .post("/api/auth/refresh")
       .set("Origin", "http://localhost:5173")
       .set("Cookie", firstCookie)
+      .set("x-csrf-token", firstCsrf)
       .send({});
     expect(replay.status).toBe(401);
 
@@ -202,6 +206,7 @@ describe("Auth & Sessions (FR-01, FR-02, FR-03, SEC-03, SEC-04)", () => {
       .post("/api/auth/refresh")
       .set("Origin", "http://localhost:5173")
       .set("Cookie", secondCookie)
+      .set("x-csrf-token", secondCsrf)
       .send({});
     expect(afterReplayRefresh.status).toBe(401);
 
@@ -218,6 +223,7 @@ describe("Auth & Sessions (FR-01, FR-02, FR-03, SEC-03, SEC-04)", () => {
       .send({ email: "bob@room.dev", password: "BobValidPassword!2026" });
     expect(login.status).toBe(200);
     const loginCookie = cookieFrom(login.headers["set-cookie"]);
+    const loginCsrf = login.body.csrfToken as string;
     const loginAccess = login.body.accessToken as string;
 
     const logout = await request(app)
@@ -225,8 +231,9 @@ describe("Auth & Sessions (FR-01, FR-02, FR-03, SEC-03, SEC-04)", () => {
       .set("Origin", "http://localhost:5173")
       .set("Authorization", `Bearer ${loginAccess}`)
       .set("Cookie", loginCookie)
+      .set("x-csrf-token", loginCsrf)
       .send({});
-    expect(logout.status).toBe(204);
+    expect(logout.status).toBe(200);
 
     const meAfterLogout = await request(app)
       .get("/api/auth/me")
