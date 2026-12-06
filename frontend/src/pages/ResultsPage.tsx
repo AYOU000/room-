@@ -4,6 +4,7 @@ import { Kicker } from "../components/Kicker";
 import { ResultView } from "../features/results/ResultView";
 import { ScenarioSwitcher } from "../features/results/ScenarioSwitcher";
 import {
+  sampleScenarioForSession,
   getSampleResult,
   sampleScenarios,
   type ScenarioKey,
@@ -26,6 +27,12 @@ function stateHeadline(state: string, incompleteCapture: boolean | undefined): s
 
 export function ResultsPage() {
   const { sessionId = "" } = useParams();
+  return <ResultsPreview key={sessionId} initialScenario={sampleScenarioForSession(sessionId)} />;
+}
+
+function ResultsPreview({ initialScenario }: { initialScenario: ScenarioKey }) {
+  const [scenario, setScenario] = useState(initialScenario);
+  const result = sampleScenarios[scenario];
   const [scenario, setScenario] = useState<ScenarioKey>("completed-win");
 
   const linked = getSampleResult(sessionId);
@@ -42,6 +49,7 @@ export function ResultsPage() {
         <div className="min-w-0">
           <Kicker className="mb-3 gap-2">
             <span aria-hidden="true" className="h-0.5 w-5.75 bg-[#8a9f3c]" />
+            SAMPLE SESSION / <span className="font-mono">{result.sessionId.toUpperCase()}</span>
             SESSION / <span className="font-mono">{sessionId.toUpperCase() || "—"}</span>
           </Kicker>
           <h1 className="font-display text-[clamp(28px,4vw,40px)] font-bold tracking-[-2px]">
@@ -63,6 +71,7 @@ export function ResultsPage() {
         </span>
       </header>
 
+      <p className="text-[12px] text-muted">This preview uses example scores and claim checks. Official evaluations are available to participants in the live lobby.</p>
       {linked.state === "completed" && linked.sessionId === sessionId && scenario !== "completed-win" && (
         <p role="status" className="text-[11px] text-muted">
           This session's real state is <span className="font-bold">{linked.state}</span>. The preview below is

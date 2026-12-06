@@ -21,6 +21,21 @@ describe("ResultsPage", () => {
     expect(screen.getByText(/ai assessment, not proof/i)).toBeInTheDocument();
   });
 
+  it("opens a linked failed sample without displaying an unrelated winning score", () => {
+    renderRoute("/results/s-1033");
+    expect(screen.getByRole("heading", { level: 1, name: /evaluation failed/i })).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: /^failed$/i })).toBeChecked();
+    expect(screen.queryByRole("article", { name: /your scores/i })).toBeNull();
+  });
+
+  it("labels unknown sample links with the displayed fixture and never requests official scores", () => {
+    const sessionId = "00000000-0000-4000-8000-000000000001";
+    renderRoute("/results/" + sessionId);
+    expect(screen.getByText("S-1042")).toBeInTheDocument();
+    expect(screen.queryByText(sessionId)).toBeNull();
+    expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes("/api/sessions/"))).toBe(false);
+  });
+
   it("switches to the tie scenario and keeps ties as ties — no winner label", async () => {
     const user = userEvent.setup();
     renderRoute("/results/s-1042");

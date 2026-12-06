@@ -30,6 +30,7 @@ export const routes: RouteObject[] = [
       { path: "dashboard", element: guard(<DashboardPage />) },
       { path: "history", element: guard(<HistoryPage />) },
       { path: "room/:sessionId", element: guard(<DebateRoomPage />) },
+      { path: "sessions/:sessionId/result", element: guard(<EvaluationPage />) },
       { path: "results/:sessionId", element: guard(<ResultsPage />) },
       { path: "*", element: guard(<NotFoundPage />) },
     ],
