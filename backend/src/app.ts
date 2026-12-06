@@ -1,4 +1,4 @@
-﻿import { sessionAuth } from "./session-auth.js";
+import { sessionAuth } from "./session-auth.js";
 import { sessionRuntime } from "./session-runtime.js";
 import express, { type Request } from "express";
 import cors from "cors";

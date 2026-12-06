@@ -57,7 +57,9 @@ export function createEvaluationHistoryRouter(options: {
     try {
       const userId = res.locals.authenticatedUserId as string | undefined;
       if (!userId) throw new AppError(401, "UNAUTHENTICATED");
-      const sessionId = uuidSchema.parse(req.params.id);
+      const parsedId = uuidSchema.safeParse(req.params.id);
+      if (!parsedId.success) throw new AppError(400, "INVALID_INPUT");
+      const sessionId = parsedId.data;
       const view = req.query.view === "frontend" ? "frontend" : "dto";
       if (view === "frontend") {
         const data = await getFrontendSessionResultForUser(prisma, sessionId, userId);
