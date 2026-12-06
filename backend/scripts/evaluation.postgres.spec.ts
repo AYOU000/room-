@@ -1,0 +1,168 @@
+import { randomUUID, randomBytes } from 'node:crypto';
+import { PrismaClient } from '@prisma/client';
+import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest';
+import { exportJWK, generateKeyPair, SignJWT } from 'jose';
+import request from 'supertest';
+import { PrismaRoomLifecycleService } from '../src/room-lifecycle.js';
+import { RoomServiceClient } from 'livekit-server-sdk';
+import { PrismaEvaluationStore, type Claim } from '../src/evaluation-store.js';
+import { scoreOutput, type Members } from '../src/evaluation-contracts.js';
+import { LiveKitTranscription } from '../src/livekit-transcription.js';
+import type { TranscriptBuffer } from '../src/transcript-buffer.js';
+import * as providers from '../src/evaluation-provider.js';
+import { fixtureProvider, fixtureScores } from './evaluation-fixture.js';
+import { createApp, type AuditRecord } from '../src/app.js';
+
+const url = new URL(process.env.DATABASE_URL ?? 'about:blank');
+if (url.protocol !== 'postgresql:' || !['localhost','127.0.0.1'].includes(url.hostname) || url.pathname !== '/room_week4_test')
+  throw new Error('Point DATABASE_URL at a disposable local room_week4_test database.');
+const db = new PrismaClient();
+const store = new PrismaEvaluationStore(db);
+const members: Members = [randomUUID(),randomUUID()];
+const marker = process.env.EVALUATION_TEST_MARKER ?? randomBytes(16).toString('hex');
+const promptMarker = process.env.EVALUATION_TEST_PROMPT_MARKER ?? randomBytes(16).toString('hex');
+beforeAll(async () => { await db.user.createMany({data:members.map(id => ({id}))}); });
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
+afterAll(async () => {
+  // Keep synthetic score rows for the caller's dump inspection. Destroy the disposable DB after inspecting.
+  await db.$disconnect();
+});
+async function seed(state: 'ACTIVE' | 'FINISHING' = 'FINISHING', age = 0): Promise<Claim> {
+  const now = new Date(Date.now()-age);
+  const room = await db.room.create({ data:{ creatorId:members[0],title:'Library funding',inviteCodeHash:randomUUID(),
+    status:state === 'ACTIVE' ? 'ACTIVE':'CLOSED',inviteExpiresAt:new Date(Date.now()+120000),durationSeconds:120,
+    session:{create:{state,topicSnapshot:'Library funding',durationSeconds:120,startedAt:new Date(+now-2000),
+      endsAt:new Date(+now+118000),endedAt:state === 'ACTIVE' ? null:now,participants:{create:members.map((userId,i) =>
+        ({userId,slot:i+1,isReady:true,consentAt:now,consentVersion:'privacy-v1'}))}}}},include:{session:true} });
+  return {sessionId:room.session!.id,endedAt:now,members,captureComplete:true,modelId:fixtureProvider.modelId,consentVersion:'privacy-v1'};
+}
+it('serializes concurrent claims, validates membership and rolls back both writes on a database score constraint failure', async () => {
+  const claim = await seed();
+  const ids = (await Promise.all(Array.from({length:6},() => store.claim(claim)))).filter(id => id !== null);
+  expect(ids).toHaveLength(1);
+  const rows = scoreOutput(fixtureScores(),members);
+  const signal = new AbortController().signal;
+  await expect(store.complete(ids[0],[rows[0],{...rows[1],userId:randomUUID()}],signal)).rejects.toThrow();
+  await expect(store.complete(ids[0],[rows[0],{...rows[1],total:99}],signal)).rejects.toThrow();
+  expect(await db.participantResult.count({where:{evaluationId:ids[0]}})).toBe(0);
+  expect((await store.result(claim.sessionId,members[1])).status).toBe('processing');
+  await Promise.all([store.complete(ids[0],rows,signal),store.complete(ids[0],rows,signal)]);
+  expect((await store.result(claim.sessionId,members[0])).participantResults).toHaveLength(2);
+  expect(await db.evaluation.count({where:{sessionId:claim.sessionId}})).toBe(1);
+});
+it('preserves the scheduled deadline across timer and participant finish races', async () => {
+  const claim = await seed('ACTIVE');
+  const deadline = new Date(Date.now() - 1000);
+  await db.debateSession.update({where:{id:claim.sessionId},data:{endsAt:deadline}});
+  const service = new PrismaRoomLifecycleService(db);
+  await Promise.all([service.endSession(claim.sessionId,'TIMER',new Date()),
+    service.finishSession(claim.sessionId,members[0],new Date())]);
+  const repeated = await service.finishSession(claim.sessionId,members[1],new Date());
+  expect(repeated.session.endedAt).toEqual(deadline);
+  expect(repeated.session.state).toBe('finishing');
+  expect(await store.claim({...claim,endedAt:deadline,members:null})).toBeNull();
+  expect(await store.result(claim.sessionId,members[1])).toMatchObject({status:'unavailable',participantResults:[]});
+});
+it('recovers legacy processing metadata without a score or transcript row', async () => {
+  const claim = await seed();
+  await db.debateSession.update({where:{id:claim.sessionId},data:{evaluationStatus:'PROCESSING',state:'ENDED',mediaClosed:true}});
+  await store.reconcile(new Date());
+  const result = await store.result(claim.sessionId,members[0]);
+  expect(result).toMatchObject({status:'unavailable',failureCode:'INPUT_LOST',participantResults:[]});
+  expect(result.evaluatedAt).toBeTruthy();
+});
+it('rejects stale consent, missing input and expired claims', async () => {
+  for (const [age,changes,reason] of [[0,{consentVersion:'old'},'CONSENT_REQUIRED'],[0,{members:null},'INPUT_INELIGIBLE'],[0,{captureComplete:false},'INPUT_INELIGIBLE'],[300001,{},'EXPIRED']] as const) {
+    const claim = await seed('FINISHING',age);
+    expect(await store.claim({...claim,...changes})).toBeNull();
+    expect(await store.result(claim.sessionId,members[0])).toMatchObject({status:'unavailable',failureCode:reason,participantResults:[]});
+  }
+});
+it('recovers an ended processing session on restart, fencing any old callback', async () => {
+  const claim = await seed();
+  const id = (await store.claim(claim))!;
+  await db.debateSession.update({where:{id:claim.sessionId},data:{state:'ENDED',mediaClosed:true}});
+  await new PrismaEvaluationStore(db).reconcile(new Date());
+  await store.complete(id,scoreOutput(fixtureScores(),members),new AbortController().signal);
+  expect(await store.result(claim.sessionId,members[1])).toMatchObject({status:'unavailable',failureCode:'INPUT_LOST',participantResults:[]});
+});
+it('rejects a late write using the database finish timestamp even without a worker timer', async () => {
+  const claim = await seed();
+  const id = (await store.claim(claim))!;
+  await db.debateSession.update({where:{id:claim.sessionId},data:{endedAt:new Date(Date.now()-300001)}});
+  await expect(store.complete(id,scoreOutput(fixtureScores(),members),new AbortController().signal)).rejects.toThrow();
+  await store.reconcile();
+  expect(await store.result(claim.sessionId,members[0])).toMatchObject({status:'failed',failureCode:'EXPIRED',participantResults:[]});
+});
+
+it('finishes two real sessions while the synthetic provider is blocked and serves private results through the signed-in API', async () => {
+  vi.stubEnv('WHISPERLIVEKIT_URL','ws://fixture.invalid');
+  vi.stubEnv('EVALUATION_CONSENT_VERSION','privacy-v1');
+  const issuer = 'https://issuer.invalid';
+  vi.stubEnv('AUTH_ISSUER',issuer); vi.stubEnv('AUTH_AUDIENCE','week4'); vi.stubEnv('AUTH_JWKS_URL',issuer+'/keys');
+  const keys = await generateKeyPair('ES256');
+  const jwk = {...await exportJWK(keys.publicKey),kid:'fixture',alg:'ES256'};
+  vi.stubGlobal('fetch', vi.fn(async (url:string) => {
+    if (String(url) !== issuer+'/keys') throw new Error('Unexpected remote request');
+    return Response.json({keys:[jwk]});
+  }));
+  async function bearer(id: string) {
+    return 'Bearer ' + await new SignJWT({}).setProtectedHeader({alg:'ES256',kid:'fixture'}).setSubject(id)
+      .setIssuer(issuer).setAudience('week4').setIssuedAt().setExpirationTime('5m').sign(keys.privateKey);
+  }
+  const token = await bearer(members[0]);
+  const outsider = await bearer(randomUUID());
+  const buffers: TranscriptBuffer[] = [];
+  vi.spyOn(LiveKitTranscription.prototype,'connect').mockImplementation(async function(this:LiveKitTranscription) {
+    buffers.push(this.buffer);
+    members.forEach((id,i) => this.buffer.bindTrack('TR'+i,id)!({segmentId:randomUUID(),revision:0,startMs:1,endMs:900,
+      text:'reason '.repeat(50) + marker + ' ' + promptMarker,isFinal:true}));
+  });
+  // Replace only RTC/ASR transport and its physical coverage observation. Exercise the real buffer, handoff and store.
+  vi.spyOn(LiveKitTranscription.prototype,'finish').mockImplementation(async function(this:LiveKitTranscription) { this.buffer.freeze(); });
+  vi.spyOn(RoomServiceClient.prototype,'deleteRoom').mockResolvedValue(undefined);
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => {release=resolve;});
+  const evaluate = vi.fn(async (input:string) => {
+    expect(input.includes(marker) && input.includes(promptMarker)).toBe(true);
+    await gate; return fixtureScores();
+  });
+  vi.spyOn(providers,'configuredProvider').mockReturnValue({...fixtureProvider,evaluate});
+  const audits: AuditRecord[] = [];
+  const app = createApp({audit:r => audits.push(r)});
+  const runtime = app.locals.sessionRuntime;
+  try {
+    await runtime.tick();
+    const claims = [await seed('ACTIVE'),await seed('ACTIVE')];
+    for (const claim of claims) {
+      const row = await db.debateSession.findUniqueOrThrow({where:{id:claim.sessionId}});
+      runtime.onSessionState({session:{...row,state:'active'},participants:members.map(participantId => ({participantId}))});
+      const path = '/api/sessions/'+row.id;
+      expect((await request(app).get(path+'/result').set('Authorization',token)).body.status).toBe('pending');
+      await request(app).post(path+'/finish').set('Authorization',token).send({transcript:'forged'}).expect(400);
+      await Promise.all([0,1].map(() => request(app).post(path+'/finish').set('Authorization',token).send({}).expect(200)));
+      await request(app).post(path+'/result').set('Authorization',token).send({total:100}).expect(404);
+    }
+    await runtime.tick();
+    expect(evaluate).toHaveBeenCalledTimes(2);
+    expect(buffers.every(b => b.snapshot(members[0]) === null)).toBe(true);
+    for (const claim of claims) {
+      const session = await db.debateSession.findUniqueOrThrow({where:{id:claim.sessionId}});
+      expect(session).toMatchObject({state:'ENDED',evaluationStatus:'PROCESSING',captureComplete:true});
+    }
+    const path = '/api/sessions/'+claims[0].sessionId+'/result';
+    await request(app).get(path).expect(401);
+    await request(app).get(path).set('Authorization',outsider).expect(404);
+    await request(app).get(path+'?score=100').set('Authorization',token).expect(400);
+    release();
+    await vi.waitFor(async () => {
+      for (const claim of claims) expect((await store.result(claim.sessionId,members[0])).status).toBe('completed');
+    });
+    const response = await request(app).get(path).set('Authorization',token).expect(200);
+    expect(response.headers['cache-control']).toContain('no-store');
+    expect(response.body).toMatchObject({modelId:'synthetic-fixture',status:'completed',claimChecks:[],evidenceVerification:'disabled'});
+    expect(response.body.participantResults.map((r:{total:number}) => r.total)).toEqual([76,76]);
+    const output = JSON.stringify([audits,response.body]);
+    expect(output.includes(marker) || output.includes(promptMarker)).toBe(false);
+  } finally { release(); runtime.shutdown(); }
+});

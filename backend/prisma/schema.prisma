@@ -49,6 +49,12 @@ model User {
   roomsCreated  Room[]               @relation("RoomCreator")
   participants  SessionParticipant[]
   refreshTokens RefreshToken[]
+  id        String   @id @default(uuid()) @db.Uuid
+  createdAt DateTime @default(now())
+
+  results ParticipantResult[]
+  roomsCreated Room[] @relation("RoomCreator")
+  participants SessionParticipant[]
 
   @@map("users")
 }
@@ -120,6 +126,7 @@ model DebateSession {
   captureComplete     Boolean           @default(false)
   createdAt           DateTime          @default(now())
 
+  evaluation Evaluation?
   room         Room                 @relation(fields: [roomId], references: [id], onDelete: Cascade)
   participants SessionParticipant[]
   evaluation   Evaluation?
@@ -165,6 +172,15 @@ model Evaluation {
   session            DebateSession       @relation(fields: [sessionId], references: [id], onDelete: Cascade)
   participantResults ParticipantResult[]
   claimChecks        ClaimCheck[]
+  id            String @id @default(uuid()) @db.Uuid
+  sessionId     String @unique @db.Uuid
+  modelId       String? @db.VarChar(128)
+  rubricVersion String @db.VarChar(48)
+  status        EvaluationStatus
+  evaluatedAt   DateTime?
+  failureCode   String? @db.VarChar(40)
+  session       DebateSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  results       ParticipantResult[]
 
   @@map("evaluations")
 }
@@ -217,4 +233,18 @@ model ClaimSource {
 
   @@index([claimCheckId])
   @@map("claim_sources")
+}
+  evaluationId    String @db.Uuid
+  userId          String @db.Uuid
+  argumentQuality Int @db.SmallInt
+  reasoning       Int @db.SmallInt
+  relevance       Int @db.SmallInt
+  persuasiveness  Int @db.SmallInt
+  total           Int @db.SmallInt
+  feedback        String @db.VarChar(160)
+  evaluation      Evaluation @relation(fields: [evaluationId], references: [id], onDelete: Cascade)
+  user            User @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@id([evaluationId, userId])
+  @@map("participant_results")
 }

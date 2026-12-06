@@ -186,6 +186,8 @@ export const scenarioLabel: Record<ScenarioKey, string> = {
   unavailable: "Unavailable",
 };
 
+export function sampleScenarioForSession(sessionId: string): ScenarioKey {
+  return scenarioOrder.find(key => sampleScenarios[key].sessionId === sessionId) ?? "completed-win";
 // Lookup by sessionId so that clicking a row in Recent Debates lands on a coherent sample.
 // Unknown ids fall back to completed-win.
 const bySessionId: Record<string, SessionResult> = {

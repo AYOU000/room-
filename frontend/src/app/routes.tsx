@@ -1,4 +1,6 @@
 ﻿import { LobbyPage } from "../pages/LobbyPage";
+import { EvaluationPage } from "../features/debate-room/EvaluationResult";
+import { LobbyPage } from "../pages/LobbyPage";
 import type { ReactNode } from "react";
 import type { RouteObject } from "react-router";
 import { AppShell } from "../components/AppShell";
@@ -18,6 +20,12 @@ export const routes: RouteObject[] = [
   {
     element: <AppShell />,
     children: [
+      { index: true, element: <HomePage /> },
+      { path: "lobby", element: <LobbyPage /> },
+      { path: "sessions/:sessionId/result", element: <EvaluationPage /> },
+      { path: "dashboard", element: <DashboardPage /> },
+      { path: "room/:sessionId", element: <DebateRoomPage /> },
+      { path: "*", element: <NotFoundPage /> },
       { index: true, element: guard(<HomePage />) },
       { path: "login", element: guard(<LoginPage />) },
       { path: "account", element: guard(<LoginPage />) },
@@ -26,6 +34,7 @@ export const routes: RouteObject[] = [
       { path: "dashboard", element: guard(<DashboardPage />) },
       { path: "history", element: guard(<HistoryPage />) },
       { path: "room/:sessionId", element: guard(<DebateRoomPage />) },
+      { path: "sessions/:sessionId/result", element: guard(<EvaluationPage />) },
       { path: "results/:sessionId", element: guard(<ResultsPage />) },
       { path: "*", element: guard(<NotFoundPage />) },
     ],
