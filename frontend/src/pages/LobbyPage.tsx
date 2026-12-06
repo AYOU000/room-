@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 import { useAuthSession, type AuthSession } from '../lib/auth-session';
 import { roomRequest, type RoomSnapshot } from '../lib/room-api';
+import { LiveTranscript } from '../features/debate-room/LiveTranscriptPanel';
 
 import { DiscussionAudio } from './DiscussionAudio';
 import { subscribeSession } from '../lib/session-events';
@@ -99,6 +100,7 @@ function SignedInLobby({auth}: {auth:AuthSession}) {
  <h2 className="text-2xl font-bold">{room.room.title}</h2><p>{room.room.description}</p><p>{room.room.durationSeconds/60} minutes · {room.session.state}</p>
  {invite?.roomId === room.room.id && room.session.state === 'waiting' && <p>Invite code: <code className="break-all select-all">{invite.code}</code></p>}
  <ul aria-label="Participants">{[1,2].map(slot=>{const p=room.participants.find(p=>p.slot===slot);return <li key={slot}>Slot {slot}: {p ? `${p.participantId===auth.userId?'You':'Opponent'} — ${p.ready?'Ready':'Not ready'} — ${p.connection}` : 'Waiting for opponent'}</li>;})}</ul>
+ {['finishing','ended','cancelled'].includes(room.session.state) && <p>Evaluation {room.session.evaluationStatus} · <Link className="underline" to={'/sessions/' + room.session.id + '/result'}>View debate result</Link></p>}
  {me?.ready && ['waiting','active'].includes(room.session.state) && <DiscussionAudio key={room.session.id} sessionId={room.session.id} token={auth.accessToken} opponentId={room.participants.find(p => p.participantId !== auth.userId)?.participantId} active={room.session.state==='active'}/>}
  {room.session.state==='active' && <>
   {room.session.endsAt && <ServerTimer endsAt={room.session.endsAt} serverTime={room.session.serverTime}/>}
@@ -106,6 +108,13 @@ function SignedInLobby({auth}: {auth:AuthSession}) {
    if (window.confirm('End the discussion for both participants?')) void perform(async () => apply(await roomRequest<RoomSnapshot>(auth.accessToken,`/sessions/${room.session.id}/finish`,'POST',{})));
   }}>End discussion</button>
  </>}
+ {room.session.state==='active' && <LiveTranscript key={'transcript-' + room.session.id}
+   sessionId={room.session.id} accessToken={auth.accessToken}
+   participants={room.participants.map(p => ({
+     id: p.participantId, name: p.participantId === auth.userId ? 'Speaker' : 'Opponent',
+     isYou: p.participantId === auth.userId, connection: p.connection === 'connected' ? 'connected' : 'disconnected',
+     micMuted: false, speaking: false,
+   }))} />}
  {room.session.state==='waiting' && <>
  {creator && <button disabled={busy || room.participants.length !== 2 || room.participants.some(p => !p.ready || p.connection !== 'connected')} onClick={() => void perform(async () => apply(await roomRequest<RoomSnapshot>(auth.accessToken,`/rooms/${room.room.id}/start`,'POST',{})))}>Start discussion</button>}
  {creator && <form className="space-y-3 border p-4" onSubmit={e=>{e.preventDefault();void perform(async()=>{apply(await roomRequest<RoomSnapshot>(auth.accessToken,`/rooms/${room.room.id}`,'PATCH',body()));setConsent(false);});}}><h3>Edit topic or duration</h3><button type="button" className="underline" onClick={()=>{setTopic(room.room.title);setDescription(room.room.description??'');setMinutes(room.room.durationSeconds/60);}}>Load current settings</button><fieldset disabled={busy}>{fields}<button className="border px-4 py-2">Save changes</button></fieldset></form>}

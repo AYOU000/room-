@@ -58,6 +58,10 @@ const snapshotInclude = {
 
 type IncludedRoom = Prisma.RoomGetPayload<{ include: typeof snapshotInclude }>;
 
+function earlierDeadline(scheduled: Date | null, observed: Date) {
+  return scheduled && scheduled < observed ? scheduled : observed;
+}
+
 function toSnapshot(room: IncludedRoom, serverTime = new Date()): RoomSnapshot {
   if (!room.session) throw new AppError(503, "SERVICE_UNAVAILABLE");
   return {
@@ -164,7 +168,7 @@ export class PrismaRoomLifecycleService implements RoomLifecycleService {
       const room = await this.loadRoom(tx, session.roomId);
       if (room.session!.state !== "ACTIVE") return;
       if (reason === "TIMER" && (!room.session!.endsAt || room.session!.endsAt > now)) return;
-      await tx.debateSession.update({ where: { id: sessionId }, data: { state: "FINISHING", endReason: reason, endedAt: now } });
+      await tx.debateSession.update({ where: { id: sessionId }, data: { state: "FINISHING", endReason: reason, endedAt: earlierDeadline(room.session!.endsAt, now) } });
       await tx.room.update({ where: { id: session.roomId }, data: { status: "CLOSED", updatedAt: now } });
     });
   }
@@ -316,7 +320,7 @@ export class PrismaRoomLifecycleService implements RoomLifecycleService {
       if (session.state !== "ACTIVE") throw new AppError(409, "STATE_CONFLICT");
       await tx.debateSession.update({
         where: { id: session.id },
-        data: { state: "FINISHING", endReason: "USER_END", endedAt: now },
+        data: { state: "FINISHING", endReason: "USER_END", endedAt: earlierDeadline(session.endsAt, now) },
       });
       await tx.room.update({ where: { id: room.id }, data: { status: "CLOSED", updatedAt: now } });
       return toSnapshot(await this.loadRoom(tx, room.id), now);

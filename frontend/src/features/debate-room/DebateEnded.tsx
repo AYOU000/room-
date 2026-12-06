@@ -37,10 +37,10 @@ export function DebateEnded({ reason, topic, sessionId }: { reason: EndReason; t
         <div className="rounded-[9px] border border-line bg-card p-4">
           <p className="flex items-center gap-2 text-[11px] font-bold">
             <span aria-hidden="true" className="size-1.5 animate-pulse rounded-full bg-warn" />
-            Evaluating…
+            Sample evaluation
           </p>
           <p className="mt-1.5 text-[11px] leading-normal text-muted">
-            The AI is scoring both sides and checking claims. This usually takes under a minute.
+            Explore sample scores and example claim checks for this debate preview.
           </p>
         </div>
       </div>
@@ -50,7 +50,7 @@ export function DebateEnded({ reason, topic, sessionId }: { reason: EndReason; t
           to={`/results/${encodeURIComponent(sessionId)}`}
           className="inline-flex min-h-11.5 items-center justify-center rounded-[5px] bg-ink px-4 text-xs font-bold text-white transition-colors hover:bg-ink-hover"
         >
-          View results
+          View results preview
         </Link>
         <Link
           to="/dashboard"
