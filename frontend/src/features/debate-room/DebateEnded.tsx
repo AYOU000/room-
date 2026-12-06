@@ -15,6 +15,8 @@ const reasonText: Record<EndReason, { title: string; body: string }> = {
   },
 };
 
+export function DebateEnded({ reason, topic }: { reason: EndReason; topic: string }) {
+  const { sessionId } = useParams();
 export function DebateEnded({ reason, topic, sessionId }: { reason: EndReason; topic: string; sessionId: string }) {
   const text = reasonText[reason];
 
@@ -51,6 +53,7 @@ export function DebateEnded({ reason, topic, sessionId }: { reason: EndReason; t
           className="inline-flex min-h-11.5 items-center justify-center rounded-[5px] bg-ink px-4 text-xs font-bold text-white transition-colors hover:bg-ink-hover"
         >
           View results preview
+          View results
         </Link>
         <Link
           to="/dashboard"
