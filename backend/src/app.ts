@@ -1,4 +1,4 @@
-import { sessionAuth } from "./session-auth.js";
+﻿import { sessionAuth } from "./session-auth.js";
 import { sessionRuntime } from "./session-runtime.js";
 import express, { type Request } from "express";
 import cors from "cors";
@@ -13,10 +13,9 @@ import { createRoomRouter } from "./room-routes.js";
 import { PrismaRoomLifecycleService, type RoomLifecycleService } from "./room-lifecycle.js";
 import { AuthService, PrismaAuthStore } from "./auth-service.js";
 import { createAuthRouter } from "./auth-routes.js";
+import { createEvaluationHistoryRouter } from "./evaluation-history-routes.js";
 import type { RequestHandler } from "express";
 
-// Members 1 and 2 supply verified authentication, membership, consent and state.
-// Never return browser-selected identities from a production authorizer.
 export type AuthorizedMedia = { roomName: string; identity: string };
 export type MediaAuthorizer = (request: Request) => Promise<AuthorizedMedia>;
 export type AuditRecord = {
@@ -39,7 +38,6 @@ export function createApp(options: {
   const config = options.config ?? loadSecurityConfig();
   const app = express();
   app.disable("x-powered-by");
-  // Only explicitly trusted proxy IPs may influence per-client limits.
   app.set("trust proxy", config.trustedProxies);
   app.use(requestContext(options.audit ?? ((record) => console.info(JSON.stringify(record)))));
   app.use(securityHeaders(config));
@@ -117,6 +115,13 @@ export function createApp(options: {
       authService: localAuthService,
       authenticate: authenticateUser,
       secureCookies: config.environment === "production",
+    }));
+  }
+
+  if (authenticateUser) {
+    app.use(createEvaluationHistoryRouter({
+      prisma: defaultPrisma,
+      authenticate: authenticateUser,
     }));
   }
 

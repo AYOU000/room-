@@ -7,6 +7,39 @@ import { uuidSchema } from "./security-validation.js";
 const SCRYPT_KEYLEN = 64;
 const SCRYPT_PARAMS = { N: 16384, r: 8, p: 1 } as const;
 
+// Minimum Argon2id parameters: 19 MiB (19456 KiB) memory, 2 iterations, parallelism 1
+export const ARGON2ID_OPTIONS = {
+  memoryCost: 19456,
+  timeCost: 2,
+  parallelism: 1,
+} as const;
+
+interface Argon2Like {
+  argon2id: number;
+  hash(plain: string | Buffer, options?: {
+    type?: number;
+    memoryCost?: number;
+    timeCost?: number;
+    parallelism?: number;
+  }): Promise<string>;
+  verify(digest: string, plain: string | Buffer): Promise<boolean>;
+}
+
+let argon2Cache: Argon2Like | null | undefined;
+
+async function loadArgon2(): Promise<Argon2Like | null> {
+  if (argon2Cache !== undefined) return argon2Cache;
+  try {
+    const specifier = "argon2";
+    const dynamicImport = new Function("m", "return import(m)") as (m: string) => Promise<unknown>;
+    const raw = (await dynamicImport(specifier)) as Argon2Like & { default?: Argon2Like };
+    argon2Cache = raw.argon2id !== undefined ? raw : (raw.default ?? null);
+  } catch {
+    argon2Cache = null;
+  }
+  return argon2Cache;
+}
+
 function deriveScrypt(
   password: string,
   salt: string,
@@ -159,6 +192,16 @@ export class PrismaAuthStore implements AuthStore {
 let dummyHashPromise: Promise<string> | null = null;
 
 export async function hashPassword(password: string): Promise<string> {
+  const argon2 = await loadArgon2();
+  if (argon2) {
+    return argon2.hash(password, {
+      type: argon2.argon2id,
+      memoryCost: ARGON2ID_OPTIONS.memoryCost,
+      timeCost: ARGON2ID_OPTIONS.timeCost,
+      parallelism: ARGON2ID_OPTIONS.parallelism,
+    });
+  }
+
   const salt = crypto.randomBytes(16).toString("hex");
   const derived = await deriveScrypt(password, salt, SCRYPT_KEYLEN, SCRYPT_PARAMS);
   return `scrypt$${SCRYPT_PARAMS.N}$${SCRYPT_PARAMS.r}$${SCRYPT_PARAMS.p}$${salt}$${derived.toString("hex")}`;
@@ -171,6 +214,17 @@ export async function verifyPassword(storedHash: string | null, password: string
     await verifyPassword(dummy, password);
     return false;
   }
+
+  if (storedHash.startsWith("$argon2")) {
+    const argon2 = await loadArgon2();
+    if (!argon2) return false;
+    try {
+      return await argon2.verify(storedHash, password);
+    } catch {
+      return false;
+    }
+  }
+
   const parts = storedHash.split("$");
   if (parts.length !== 6 || parts[0] !== "scrypt") return false;
   const [, nStr, rStr, pStr, salt, expectedHex] = parts;
@@ -226,8 +280,8 @@ export class AuthService {
     this.secretKey = new TextEncoder().encode(options.jwtSecret);
     this.issuer = options.issuer ?? "room-api";
     this.audience = options.audience ?? "room-client";
-    this.accessTtlSeconds = options.accessTtlSeconds ?? 900; // 15 min
-    this.refreshTtlSeconds = options.refreshTtlSeconds ?? 604800; // 7 days
+    this.accessTtlSeconds = options.accessTtlSeconds ?? 900;
+    this.refreshTtlSeconds = options.refreshTtlSeconds ?? 604800;
     this.now = options.now ?? (() => new Date());
   }
 
@@ -261,7 +315,6 @@ export class AuthService {
     const stored = await this.store.findRefreshTokenByHash(tokenHash);
     if (!stored) throw new AppError(401, "UNAUTHENTICATED");
 
-    // Reuse or revoked token detected -> revoke entire token family
     if (stored.usedAt !== null || stored.revokedAt !== null) {
       await this.store.revokeFamily(stored.familyId, currentNow);
       throw new AppError(401, "UNAUTHENTICATED");

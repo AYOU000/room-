@@ -1,3 +1,4 @@
+﻿import crypto from "node:crypto";
 import { Router, type Request, type RequestHandler, type Response } from "express";
 import { z } from "zod";
 import { AppError } from "./security-errors.js";
@@ -5,6 +6,8 @@ import { registrationSchema, validateBody } from "./security-validation.js";
 import type { AuthService } from "./auth-service.js";
 
 const REFRESH_COOKIE_NAME = "room_refresh_token";
+const CSRF_COOKIE_NAME = "room_csrf_token";
+const CSRF_HEADER_NAME = "x-csrf-token";
 
 const loginSchema = z.strictObject({
   email: z.email().max(254).transform((value) => value.toLowerCase()),
@@ -20,29 +23,70 @@ function parseCookie(cookieHeader: string | undefined, name: string): string | u
   return undefined;
 }
 
-function setRefreshCookie(res: Response, token: string, expiresAt: Date, secure: boolean): void {
-  const maxAge = Math.max(0, Math.floor((expiresAt.getTime() - Date.now()) / 1000));
-  const flags = [
-    `${REFRESH_COOKIE_NAME}=${encodeURIComponent(token)}`,
-    "Path=/api/auth",
-    "HttpOnly",
-    "SameSite=Lax",
-    `Max-Age=${maxAge}`,
-  ];
-  if (secure) flags.push("Secure");
-  res.setHeader("Set-Cookie", flags.join("; "));
+function generateCsrfToken(): string {
+  return crypto.randomBytes(24).toString("base64url");
 }
 
-function clearRefreshCookie(res: Response, secure: boolean): void {
-  const flags = [
+function setSessionCookies(
+  res: Response,
+  refreshToken: string,
+  expiresAt: Date,
+  csrfToken: string,
+  secure: boolean,
+): void {
+  const maxAge = Math.max(0, Math.floor((expiresAt.getTime() - Date.now()) / 1000));
+  const refreshFlags = [
+    `${REFRESH_COOKIE_NAME}=${encodeURIComponent(refreshToken)}`,
+    "Path=/api/auth",
+    "HttpOnly",
+    "SameSite=Strict",
+    `Max-Age=${maxAge}`,
+  ];
+  const csrfFlags = [
+    `${CSRF_COOKIE_NAME}=${encodeURIComponent(csrfToken)}`,
+    "Path=/",
+    "SameSite=Strict",
+    `Max-Age=${maxAge}`,
+  ];
+  if (secure) {
+    refreshFlags.push("Secure");
+    csrfFlags.push("Secure");
+  }
+  res.setHeader("Set-Cookie", [refreshFlags.join("; "), csrfFlags.join("; ")]);
+}
+
+function clearSessionCookies(res: Response, secure: boolean): void {
+  const refreshFlags = [
     `${REFRESH_COOKIE_NAME}=`,
     "Path=/api/auth",
     "HttpOnly",
-    "SameSite=Lax",
+    "SameSite=Strict",
     "Max-Age=0",
   ];
-  if (secure) flags.push("Secure");
-  res.setHeader("Set-Cookie", flags.join("; "));
+  const csrfFlags = [
+    `${CSRF_COOKIE_NAME}=`,
+    "Path=/",
+    "SameSite=Strict",
+    "Max-Age=0",
+  ];
+  if (secure) {
+    refreshFlags.push("Secure");
+    csrfFlags.push("Secure");
+  }
+  res.setHeader("Set-Cookie", [refreshFlags.join("; "), csrfFlags.join("; ")]);
+}
+
+function verifyDoubleSubmitCsrf(req: Request): void {
+  const cookieCsrf = parseCookie(req.headers.cookie, CSRF_COOKIE_NAME);
+  const headerCsrf = req.get(CSRF_HEADER_NAME);
+  if (!cookieCsrf || !headerCsrf) {
+    throw new AppError(403, "CSRF_INVALID");
+  }
+  const a = Buffer.from(cookieCsrf);
+  const b = Buffer.from(headerCsrf);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+    throw new AppError(403, "CSRF_INVALID");
+  }
 }
 
 export function createAuthRouter(options: {
@@ -56,11 +100,13 @@ export function createAuthRouter(options: {
   router.post("/api/auth/register", validateBody(registrationSchema), async (req, res, next) => {
     try {
       const result = await authService.register(req.body);
-      setRefreshCookie(res, result.refreshToken, result.refreshExpiresAt, secureCookies);
+      const csrfToken = generateCsrfToken();
+      setSessionCookies(res, result.refreshToken, result.refreshExpiresAt, csrfToken, secureCookies);
       res.status(201).json({
         user: result.user,
         accessToken: result.accessToken,
         accessTokenExpiresAt: result.accessTokenExpiresAt,
+        csrfToken,
       });
     } catch (error) {
       next(error);
@@ -70,11 +116,13 @@ export function createAuthRouter(options: {
   router.post("/api/auth/login", validateBody(loginSchema), async (req, res, next) => {
     try {
       const result = await authService.login(req.body);
-      setRefreshCookie(res, result.refreshToken, result.refreshExpiresAt, secureCookies);
+      const csrfToken = generateCsrfToken();
+      setSessionCookies(res, result.refreshToken, result.refreshExpiresAt, csrfToken, secureCookies);
       res.status(200).json({
         user: result.user,
         accessToken: result.accessToken,
         accessTokenExpiresAt: result.accessTokenExpiresAt,
+        csrfToken,
       });
     } catch (error) {
       next(error);
@@ -83,23 +131,29 @@ export function createAuthRouter(options: {
 
   router.post("/api/auth/refresh", async (req: Request, res, next) => {
     try {
+      verifyDoubleSubmitCsrf(req);
       const rawToken = parseCookie(req.headers.cookie, REFRESH_COOKIE_NAME);
       if (!rawToken) throw new AppError(401, "UNAUTHENTICATED");
       const result = await authService.refresh(rawToken);
-      setRefreshCookie(res, result.refreshToken, result.refreshExpiresAt, secureCookies);
+      const nextCsrfToken = generateCsrfToken();
+      setSessionCookies(res, result.refreshToken, result.refreshExpiresAt, nextCsrfToken, secureCookies);
       res.status(200).json({
         user: result.user,
         accessToken: result.accessToken,
         accessTokenExpiresAt: result.accessTokenExpiresAt,
+        csrfToken: nextCsrfToken,
       });
     } catch (error) {
-      clearRefreshCookie(res, secureCookies);
+      if (!(error instanceof AppError && error.code === "CSRF_INVALID")) {
+        clearSessionCookies(res, secureCookies);
+      }
       next(error);
     }
   });
 
   router.post("/api/auth/logout", async (req: Request, res, next) => {
     try {
+      verifyDoubleSubmitCsrf(req);
       const rawRefreshToken = parseCookie(req.headers.cookie, REFRESH_COOKIE_NAME);
       let familyId: string | undefined;
       const authHeader = req.get("authorization");
@@ -111,8 +165,12 @@ export function createAuthRouter(options: {
         }
       }
       await authService.logout({ rawRefreshToken, familyId });
-      clearRefreshCookie(res, secureCookies);
-      res.status(204).send();
+      clearSessionCookies(res, secureCookies);
+      res.status(200).json({
+        loggedOut: true,
+        refreshRevoked: true,
+        accessTokenNote: "Refresh token family is revoked immediately; any already-issued access token remains valid only until its short expiry.",
+      });
     } catch (error) {
       next(error);
     }
