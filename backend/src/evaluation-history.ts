@@ -66,10 +66,15 @@ export async function persistEvaluationTransaction(
     if (session.evaluation) throw new AppError(409, "STATE_CONFLICT");
 
     const allowedParticipantIds = new Set(session.participants.map((p) => p.id));
+    const seenResultParticipants = new Set<string>();
     for (const pr of input.participantResults) {
       if (!allowedParticipantIds.has(pr.participantId)) {
         throw new AppError(400, "INVALID_INPUT");
       }
+      if (seenResultParticipants.has(pr.participantId)) {
+        throw new AppError(400, "INVALID_INPUT");
+      }
+      seenResultParticipants.add(pr.participantId);
     }
     for (const cc of input.claimChecks) {
       if (cc.participantId && !allowedParticipantIds.has(cc.participantId)) {

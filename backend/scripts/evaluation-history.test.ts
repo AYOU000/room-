@@ -228,6 +228,29 @@ function createFakeDb() {
   return { sessions, evaluations, prisma };
 }
 
+function makeTestApp() {
+  const authMiddleware: RequestHandler = (req, _res, next) => {
+    const headerUser = req.header("x-test-user");
+    if (!headerUser) return next(new AppError(401, "UNAUTHENTICATED"));
+    req.res!.locals.authenticatedUserId = headerUser;
+    next();
+  };
+
+  return createApp({
+    authenticateUser: authMiddleware,
+    roomService: {
+      createRoom: async () => { throw new AppError(503, "SERVICE_UNAVAILABLE"); },
+      joinRoom: async () => { throw new AppError(503, "SERVICE_UNAVAILABLE"); },
+      updateRoom: async () => { throw new AppError(503, "SERVICE_UNAVAILABLE"); },
+      setReady: async () => { throw new AppError(503, "SERVICE_UNAVAILABLE"); },
+      startRoom: async () => { throw new AppError(503, "SERVICE_UNAVAILABLE"); },
+      leaveRoom: async () => { throw new AppError(503, "SERVICE_UNAVAILABLE"); },
+      finishSession: async () => { throw new AppError(503, "SERVICE_UNAVAILABLE"); },
+      markAudioConnection: async () => { throw new AppError(503, "SERVICE_UNAVAILABLE"); },
+    },
+  });
+}
+
 describe("evaluation persistence, history, and session results", () => {
   it("persists evaluation, participant totals, claim checks, and sources in one transaction", async () => {
     const { sessions, prisma } = createFakeDb();
@@ -282,9 +305,56 @@ describe("evaluation persistence, history, and session results", () => {
     expect(resultView.result?.participantResults[0]?.totalScore).toBe(82);
     expect(resultView.result?.participantResults[1]?.totalScore).toBe(76);
     expect(resultView.result?.claimChecks[0]?.sources).toHaveLength(1);
+
+    await expect(
+      persistEvaluationTransaction(prisma, {
+        sessionId,
+        status: "COMPLETED",
+        rubricVersion: "v1.0",
+        modelId: "evaluator-model",
+        participantResults: [],
+        claimChecks: [],
+      }),
+    ).rejects.toMatchObject({ status: 409, code: "STATE_CONFLICT" });
   });
 
-  it("enforces membership on GET /api/sessions/:id/result and scopes GET /api/history to member", async () => {
+  it("rejects duplicate participantIds in participantResults and non-completed result states return null", async () => {
+    const { sessions, prisma } = createFakeDb();
+    const sessionId = crypto.randomUUID();
+    const user1 = crypto.randomUUID();
+    const p1Id = crypto.randomUUID();
+
+    sessions.set(sessionId, {
+      id: sessionId,
+      topicSnapshot: "Topic with duplicate participant check",
+      durationSeconds: 120,
+      state: "ENDED",
+      evaluationStatus: "FAILED",
+      startedAt: new Date("2026-12-06T12:00:00.000Z"),
+      endedAt: new Date("2026-12-06T12:02:00.000Z"),
+      createdAt: new Date("2026-12-06T11:58:00.000Z"),
+      participants: [{ id: p1Id, userId: user1, slot: 1 }],
+    });
+
+    await expect(
+      persistEvaluationTransaction(prisma, {
+        sessionId,
+        status: "COMPLETED",
+        rubricVersion: "v1.0",
+        modelId: "evaluator-model",
+        participantResults: [
+          { participantId: p1Id, subscore1: 10, subscore2: 10, subscore3: 10, subscore4: 10 },
+          { participantId: p1Id, subscore1: 12, subscore2: 12, subscore3: 12, subscore4: 12 },
+        ],
+        claimChecks: [],
+      }),
+    ).rejects.toMatchObject({ status: 400, code: "INVALID_INPUT" });
+
+    const failedView = await getSessionResultForUser(prisma, sessionId, user1);
+    expect(failedView).toEqual({ sessionId, status: "FAILED", result: null });
+  });
+
+  it("enforces membership on session results, scopes history to member, and validates query params", async () => {
     const { sessions, prisma } = createFakeDb();
     const s1 = crypto.randomUUID();
     const s2 = crypto.randomUUID();
@@ -320,29 +390,14 @@ describe("evaluation persistence, history, and session results", () => {
     expect(historyForA.total).toBe(1);
     expect(historyForA.items[0]?.sessionId).toBe(s1);
 
-    const authMiddleware: RequestHandler = (req, _res, next) => {
-      const headerUser = req.header("x-test-user");
-      if (!headerUser) return next(new AppError(401, "UNAUTHENTICATED"));
-      req.res!.locals.authenticatedUserId = headerUser;
-      next();
-    };
-
-    const app = createApp({
-      authenticateUser: authMiddleware,
-      roomService: {
-        createRoom: async () => { throw new AppError(503, "SERVICE_UNAVAILABLE"); },
-        joinRoom: async () => { throw new AppError(503, "SERVICE_UNAVAILABLE"); },
-        setReady: async () => { throw new AppError(503, "SERVICE_UNAVAILABLE"); },
-        leaveRoom: async () => { throw new AppError(503, "SERVICE_UNAVAILABLE"); },
-        updateRoom: async () => { throw new AppError(503, "SERVICE_UNAVAILABLE"); },
-        startRoom: async () => { throw new AppError(503, "SERVICE_UNAVAILABLE"); },
-        finishSession: async () => { throw new AppError(503, "SERVICE_UNAVAILABLE"); },
-        markAudioConnection: async () => { throw new AppError(503, "SERVICE_UNAVAILABLE"); },
-      },
-    });
-
+    const app = makeTestApp();
     const unauthRes = await request(app).get(`/api/sessions/${s1}/result`);
     expect(unauthRes.status).toBe(401);
+
+    const badPageRes = await request(app)
+      .get("/api/history?page=0")
+      .set("x-test-user", memberA);
+    expect(badPageRes.status).toBe(400);
 
     const pendingView = await getSessionResultForUser(prisma, s1, memberA);
     expect(pendingView).toEqual({ sessionId: s1, status: "PENDING", result: null });
@@ -351,7 +406,5 @@ describe("evaluation persistence, history, and session results", () => {
       status: 403,
       code: "FORBIDDEN",
     });
-
-    expect(memberB).toBeTruthy();
   });
 });

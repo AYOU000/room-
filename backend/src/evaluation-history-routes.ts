@@ -5,9 +5,19 @@ import { AppError } from "./security-errors.js";
 import { uuidSchema } from "./security-validation.js";
 import { getSessionResultForUser, listUserHistory } from "./evaluation-history.js";
 
+const positiveIntQuery = z.preprocess(
+  (val) => (typeof val === "string" && val.trim() === "" ? Number.NaN : val),
+  z.coerce.number().int().min(1).max(10_000),
+);
+
+const pageSizeQuery = z.preprocess(
+  (val) => (typeof val === "string" && val.trim() === "" ? Number.NaN : val),
+  z.coerce.number().int().min(1).max(100),
+);
+
 const paginationQuerySchema = z.object({
-  page: z.coerce.number().int().min(1).max(10_000).optional().default(1),
-  pageSize: z.coerce.number().int().min(1).max(100).optional().default(20),
+  page: positiveIntQuery.optional().default(1),
+  pageSize: pageSizeQuery.optional().default(20),
 });
 
 export function createEvaluationHistoryRouter(options: {
