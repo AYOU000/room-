@@ -114,6 +114,7 @@ export function createApp(options: {
     app.use(createAuthRouter({
       authService: localAuthService,
       authenticate: authenticateUser,
+      allowedOrigins: config.allowedOrigins,
       secureCookies: config.environment === "production",
     }));
   }
