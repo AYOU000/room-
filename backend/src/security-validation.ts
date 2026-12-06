@@ -1,6 +1,56 @@
-import { z } from "zod";
+﻿import { z } from "zod";
 import type { RequestHandler } from "express";
 import { AppError } from "./security-errors.js";
+
+const BLOCKED_DISPLAY_WORDS = [
+  "fuck",
+  "shit",
+  "bitch",
+  "asshole",
+  "bastard",
+  "dick",
+  "pussy",
+  "cunt",
+  "whore",
+  "slut",
+  "faggot",
+  "retard",
+  "nigger",
+  "nigga",
+  "kike",
+  "chink",
+  "spic",
+  "cock",
+  "porn",
+  "nazi",
+];
+
+const AVATAR_DATA_URL_REGEX = /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
+
+function containsBlockedDisplayWord(input: string): boolean {
+  const normalized = input
+    .toLowerCase()
+    .replace(/0/g, "o")
+    .replace(/1|!/g, "i")
+    .replace(/3/g, "e")
+    .replace(/4|@/g, "a")
+    .replace(/5|\$/g, "s")
+    .replace(/7/g, "t")
+    .replace(/[^a-z]/g, "");
+  return BLOCKED_DISPLAY_WORDS.some((word) => normalized.includes(word));
+}
+
+const displayNameSchema = z
+  .string()
+  .trim()
+  .min(2)
+  .max(50)
+  .refine((value) => !containsBlockedDisplayWord(value), "Disallowed display name");
+
+const avatarUrlSchema = z.union([
+  z.null(),
+  z.string().max(12_000).regex(AVATAR_DATA_URL_REGEX),
+]);
 
 export const uuidSchema = z.uuid();
 export const mediaTokenRequestSchema = z.strictObject({
@@ -9,10 +59,24 @@ export const mediaTokenRequestSchema = z.strictObject({
 });
 export const registrationSchema = z.strictObject({
   email: z.email().max(254).transform((value) => value.toLowerCase()),
-  displayName: z.string().trim().min(2).max(50),
-  // Passwords must never be trimmed, normalized, logged or reflected.
-  password: z.string().min(15).max(128),
+  displayName: displayNameSchema,
+  // Passwords must not be trimmed, normalized, logged or reflected.
+  // Accepts either 8+ chars with uppercase & number, or 15+ char passphrases.
+  password: z
+    .string()
+    .min(8)
+    .max(128)
+    .refine(
+      (value) => value.length >= 15 || (/[A-Z]/.test(value) && /[0-9]/.test(value)),
+      "Password does not meet requirements",
+    ),
 });
+export const profileUpdateSchema = z
+  .strictObject({
+    displayName: displayNameSchema.optional(),
+    avatarUrl: avatarUrlSchema.optional(),
+  })
+  .refine((value) => Object.values(value).some((item) => item !== undefined));
 export const createRoomSchema = z.strictObject({
   title: z.string().trim().min(5).max(200),
   description: z.string().trim().max(2000).optional(),
