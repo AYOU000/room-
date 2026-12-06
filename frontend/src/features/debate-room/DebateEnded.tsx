@@ -17,6 +17,7 @@ const reasonText: Record<EndReason, { title: string; body: string }> = {
 
 export function DebateEnded({ reason, topic }: { reason: EndReason; topic: string }) {
   const { sessionId } = useParams();
+export function DebateEnded({ reason, topic, sessionId }: { reason: EndReason; topic: string; sessionId: string }) {
   const text = reasonText[reason];
 
   return (
@@ -49,8 +50,14 @@ export function DebateEnded({ reason, topic }: { reason: EndReason; topic: strin
       <div className="mt-8 flex flex-col justify-center gap-2.5 sm:flex-row">
         {sessionId && <Link className="inline-flex items-center rounded border px-4 text-xs font-bold" to={'/sessions/' + encodeURIComponent(sessionId) + '/result'}>View debate result</Link>}
         <Link
-          to="/dashboard"
+          to={`/results/${encodeURIComponent(sessionId)}`}
           className="inline-flex min-h-11.5 items-center justify-center rounded-[5px] bg-ink px-4 text-xs font-bold text-white transition-colors hover:bg-ink-hover"
+        >
+          View results
+        </Link>
+        <Link
+          to="/dashboard"
+          className="inline-flex min-h-11.5 items-center justify-center rounded-[5px] border border-line px-4 text-xs font-bold transition-colors hover:bg-surface"
         >
           Back to dashboard
         </Link>

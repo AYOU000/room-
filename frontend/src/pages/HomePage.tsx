@@ -1,5 +1,4 @@
 import { Kicker } from "../components/Kicker";
-import { AudioPrototype } from "../features/audio-prototype/AudioPrototype";
 
 const principles = [
   { title: "Listen first.", body: "Understand the argument before challenging it." },
@@ -71,10 +70,5 @@ function Hero() {
 }
 
 export function HomePage() {
-  return (
-    <>
-      <Hero />
-      <AudioPrototype />
-    </>
-  );
+  return <Hero />;
 }
