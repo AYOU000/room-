@@ -5,7 +5,6 @@ import { ResultView } from "../features/results/ResultView";
 import { ScenarioSwitcher } from "../features/results/ScenarioSwitcher";
 import {
   sampleScenarioForSession,
-  getSampleResult,
   sampleScenarios,
   type ScenarioKey,
 } from "../features/results/sampleResults";
@@ -33,14 +32,6 @@ export function ResultsPage() {
 function ResultsPreview({ initialScenario }: { initialScenario: ScenarioKey }) {
   const [scenario, setScenario] = useState(initialScenario);
   const result = sampleScenarios[scenario];
-  const [scenario, setScenario] = useState<ScenarioKey>("completed-win");
-
-  const linked = getSampleResult(sessionId);
-  const result = sampleScenarios[scenario];
-
-  // The scenario switcher drives the main view; the sessionId stays in the header so the URL
-  // is still meaningful. If the sessionId matches a known sample, we surface that too so the
-  // reviewer can confirm the dashboard → results link lands on the right state.
   const incompleteCapture = result.state === "completed" ? result.incompleteCapture : undefined;
 
   return (
@@ -50,7 +41,6 @@ function ResultsPreview({ initialScenario }: { initialScenario: ScenarioKey }) {
           <Kicker className="mb-3 gap-2">
             <span aria-hidden="true" className="h-0.5 w-5.75 bg-[#8a9f3c]" />
             SAMPLE SESSION / <span className="font-mono">{result.sessionId.toUpperCase()}</span>
-            SESSION / <span className="font-mono">{sessionId.toUpperCase() || "—"}</span>
           </Kicker>
           <h1 className="font-display text-[clamp(28px,4vw,40px)] font-bold tracking-[-2px]">
             {stateHeadline(result.state, incompleteCapture)}
@@ -72,13 +62,6 @@ function ResultsPreview({ initialScenario }: { initialScenario: ScenarioKey }) {
       </header>
 
       <p className="text-[12px] text-muted">This preview uses example scores and claim checks. Official evaluations are available to participants in the live lobby.</p>
-      {linked.state === "completed" && linked.sessionId === sessionId && scenario !== "completed-win" && (
-        <p role="status" className="text-[11px] text-muted">
-          This session's real state is <span className="font-bold">{linked.state}</span>. The preview below is
-          using a different scenario — pick "Completed — score difference" to see the matching state.
-        </p>
-      )}
-
       <ScenarioSwitcher value={scenario} onChange={setScenario} />
 
       <ResultView result={result} />
