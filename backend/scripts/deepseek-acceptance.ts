@@ -3,11 +3,11 @@ import { randomUUID } from 'node:crypto';
 import { TranscriptBuffer } from '../src/transcript-buffer.js';
 import { prepareInput, scoreOutput, type Members } from '../src/evaluation-contracts.js';
 import { configuredProvider } from '../src/evaluation-provider.js';
-import { maxToolBytes, retrieveDeepSeekPages, type ToolRequest } from '../src/deepseek-retrieval.js';
+import { maxToolBytes, type ToolReply, type ToolRequest } from '../src/deepseek-retrieval.js';
 import { fixtureProvider } from './evaluation-fixture.js';
 
-const officialPage = 'https://www.iana.org/help/example-domains';
-const query = 'site:iana.org/help/example-domains IANA Example Domains';
+import { fetchAcceptance, replayAcceptance, searchAcceptance } from './deepseek-acceptance-tools.js';
+
 function scoreInput(members: Members) {
   const buffer = new TranscriptBuffer(randomUUID(), members, 120000);
   const speech = [
@@ -41,6 +41,8 @@ function scoreInput(members: Members) {
 }
 
 async function callTool(request: ToolRequest, key: string, signal: AbortSignal) {
+  const operation = 'query' in request.body ? 'SEARCH' : 'FETCH';
+  console.log('Starting DeepSeek operation:', operation);
   const response = await fetch(request.url, {
     method: 'POST',
     redirect: 'error',
@@ -48,6 +50,7 @@ async function callTool(request: ToolRequest, key: string, signal: AbortSignal) 
     headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
     body: JSON.stringify(request.body),
   });
+  console.log('DeepSeek', operation, 'HTTP status:', response.status);
   const reader = response.body?.getReader();
   if (!reader) throw new Error('EMPTY_RESPONSE');
   const chunks: Uint8Array[] = [];
@@ -69,13 +72,13 @@ async function callTool(request: ToolRequest, key: string, signal: AbortSignal) 
 
 async function main() {
   const args = process.argv.slice(2);
-  if (args.length !== 1 || !['--offline', '--live-score', '--live-tools'].includes(args[0]))
+  if (args.length !== 1 || !['--offline', '--live-score', '--live-tools', '--live-fetch'].includes(args[0]))
     throw new Error('CHOOSE_ONE_MODE');
   const mode = args[0];
   const key = mode === '--offline' ? '' : process.env.DEEPSEEK_API_KEY?.trim();
   if (mode !== '--offline' && !key) throw new Error('MISSING_PROCESS_KEY');
   const signal = AbortSignal.timeout(60_000);
-  if (mode !== '--live-tools') {
+  if (mode === '--offline' || mode === '--live-score') {
     const provider =
       mode === '--offline'
         ? fixtureProvider
@@ -92,34 +95,26 @@ async function main() {
     console.log('PASS scoring schema, two speakers, server totals:', rows.map((r) => r.total).join(', '));
     if (mode === '--live-score') return;
   }
-  const retrieval = retrieveDeepSeekPages(query, new Set([officialPage]), 1);
-  let step = retrieval.next();
-  while (!step.done) {
-    const request = step.value;
-    const reply =
-      mode === '--offline'
-        ? {
-            status: 200,
-            body: JSON.stringify(
-              'query' in request.body
-                ? {
-                    results: [
-                      {
-                        url: officialPage,
-                        title: 'Example Domains',
-                        snippet: 'Reserved examples',
-                        date: null,
-                      },
-                    ],
-                  }
-                : { content: 'IANA maintains example domains for use in documentation.' },
-            ),
-          }
-        : await callTool(request, key!, signal);
-    step = retrieval.next(reply);
+  async function run<T>(steps: Generator<ToolRequest, T, ToolReply>) {
+    let step = steps.next();
+    while (!step.done) {
+      const reply =
+        mode === '--offline' ? replayAcceptance(step.value) : await callTool(step.value, key!, signal);
+      step = steps.next(reply);
+    }
+    return step.value;
   }
-  if (step.value.length !== 1) throw new Error('NO_APPROVED_SEARCH_HIT');
-  console.log('PASS search result and bounded Fetch Markdown for the approved IANA page.');
+  if (mode !== '--live-fetch') {
+    const pages = await run(
+      searchAcceptance((counts) => console.log('Search selection:', JSON.stringify(counts))),
+    );
+    if (!pages.length) throw new Error('NO_APPROVED_SEARCH_HIT');
+    console.log('PASS search result and bounded Fetch Markdown for an approved IANA page.');
+  }
+  if (mode === '--offline' || mode === '--live-fetch') {
+    await run(fetchAcceptance());
+    console.log('PASS standalone Fetch connectivity for the fixed IANA Example Domains page.');
+  }
 }
 main().catch((error) => {
   // Never print provider bodies, requests, tokens, or model-generated error text.

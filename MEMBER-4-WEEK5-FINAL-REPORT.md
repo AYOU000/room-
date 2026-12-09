@@ -1,6 +1,6 @@
 # Member 4 Week 5 final report
 
-**Offline acceptance passed.** The Week 5 implementation scored a synthetic two-speaker debate, checked claims against retrieved references, committed the derived results atomically and served them through private history. The final automated suites passed **190 backend, 96 frontend and 9 PostgreSQL tests**. The live DeepSeek tools and the stock production container image still need acceptance.
+**Offline acceptance passed.** The Week 5 implementation scored a synthetic two-speaker debate, checked claims against retrieved references, committed the derived results atomically and served them through private history. The latest backend run passed **195 tests**. The preceding Week 5 verification passed **96 frontend and 9 PostgreSQL tests**. On Windows, the operator validated synthetic DeepSeek Flash scoring (72–68). Live Search returned a valid response with no selected source. Live Fetch, end-to-end live retrieval and the stock production container image still need acceptance.
 
 The Week 5 branch starts at the frontend hotfix `671b6a4`, four commits above team `main` at `1a3cae8`. The checkpoint was published as `0435dd9`. Code revision `a51d3cc` adds DeepSeek tools replay, the synthetic acceptance command and the signed-in history path. No production database was accessed. [Week 5 PR #17](https://github.com/AYOU000/room-/pull/17) · [Frontend hotfix #16](https://github.com/AYOU000/room-/pull/16)
 
@@ -35,7 +35,22 @@ For a deployed database, Member 1 should compare its applied ledger with these h
 
 Search and Fetch are separate billable operations. ROOM's application path replays their wire contracts locally when `EVIDENCE_MODE=offline`. External scoring defaults to disabled. No live retrieval transport is selectable in the application. The proposed DeepSeek extraction and comparison JSON requests also have offline response replays. Publication dates and the time ROOM accesses a source are separate.
 
-The contract was checked against DeepSeek's official Harness documentation and implementation at `da0d984`, which cites its Search and Fetch guide. The cloud could read the official GitHub repository; direct access to the documentation host was restricted. The operator reported successful Windows chat connectivity with `deepseek-flash`. That establishes reachability from that machine. Scoring against ROOM's schema, tools entitlement, live source quality, latency, price and provider retention remain separate acceptance items. No live provider requests or credentials were used in this run. [DeepSeek JSON output](https://api-docs.deepseek.com/guides/json_mode/) · [Chat Completions](https://api-docs.deepseek.com/api/create-chat-completion/) · [Search and Fetch guide](https://api-docs.deepseek.com/zh-cn/guides/search) · [Official tools implementation](https://github.com/deepseek-ai/deepseek-harness/tree/da0d9842537f4ce472691d53ad9467eaa5a0b0a8/packages/web/web-deepseek-api)
+The contract was checked against DeepSeek's official Harness documentation and implementation at `da0d984`, which cites its Search and Fetch guide. The cloud could read the official GitHub repository; direct access to the documentation host was restricted. The Windows operator validated one synthetic scoring response against ROOM's schema. Representative scoring quality, live source quality, latency, price and provider retention still need review. Codex ran the follow-up against local fixtures. [DeepSeek JSON output](https://api-docs.deepseek.com/guides/json_mode/) · [Chat Completions](https://api-docs.deepseek.com/api/create-chat-completion/) · [Search and Fetch guide](https://api-docs.deepseek.com/zh-cn/guides/search) · [Official tools implementation](https://github.com/deepseek-ai/deepseek-harness/tree/da0d9842537f4ce472691d53ad9467eaa5a0b0a8/packages/web/web-deepseek-api)
+
+## Windows acceptance results
+
+| Operator's run before the Search update | Result |
+|---|---|
+| Offline scoring | PASS, 76–76 |
+| Offline Search and Fetch | PASS |
+| Live scoring, `deepseek-flash` | PASS, 72–68 on the synthetic library-hours debate |
+| Live tools | `NO_APPROVED_SEARCH_HIT`. Search returned HTTP 200 and its body passed schema validation. Fetch was skipped. |
+
+The old runner searched for `site:iana.org/help/example-domains IANA Example Domains` and required a nonblank title and the exact URL `https://www.iana.org/help/example-domains` among the first three results. Its output cannot distinguish an empty result set, a different page or URL spelling, or an approved URL with a blank title.
+
+The revised acceptance query is `site:iana.org example domains`. It considers up to three results and can fetch one of two IANA documents, `https://www.iana.org/help/example-domains` or `https://www.iana.org/domains/reserved`. For these two whole documents only, the runner recognizes the apex and www host, case-insensitive HTTPS scheme and host, explicit port 443, one trailing slash and an in-page fragment. It sends the configured canonical URL to the fixed provider endpoint. Other destinations, query strings, user information, non-default ports and rewritten paths fail selection. HTTP redirects on requests to the provider are rejected. ROOM's application evidence collection still requires an exact source identity, including section fragments.
+
+The live runner prints the operation and numeric provider HTTP status. After a valid Search response, `returned` counts all rows. `exact` and `alias` count unique titled matches before the one-page Fetch limit. `untitled`, `duplicate` and `unapproved` count skipped rows. `otherIanaUrl` is the subset of unapproved rows at the recognized IANA origin. These diagnostics contain no result URLs, titles, snippets, response bodies, transcripts, request headers or credentials. The standalone Fetch probe accepts no URL input and produces no citation.
 
 ## Verification record
 
@@ -44,13 +59,13 @@ Linux, Node 24.22.3, npm 11.19.1, Prisma 6.19.3 and PostgreSQL 16.15. All transc
 | Check | Observed result |
 |---|---|
 | Original #16 frontend at `671b6a4` | Typecheck, 94 tests and production build passed before the Week 5 changes. |
-| Week 5 TypeScript, unit and UI suites | Both typechecks and production application builds passed. Backend 190/190 and frontend 96/96. Vite reported a bundle-size warning. |
+| Week 5 TypeScript, unit and UI suites | Both typechecks and production application builds passed at the Week 5 checkpoint (backend 190/190, frontend 96/96). After the Search update the backend typecheck, 195/195 tests and build passed. Vite reported a bundle-size warning. |
 | Database and signed API integration | 9/9 PostgreSQL tests passed. Two simultaneous debates completed with one evaluation and two scores each. Both synthetic scores were 76. Tests covered rollback, restart and deadline fencing, outsider denial, the history DTO, real registration/login/logout with family revocation, and archived results. |
 | Migration upgrade and repeat deploy | Three paths passed with ten applied migrations each. Member 1's seeded account, token, membership, historical score/long feedback, claim, citation and evaluation values survived. Member 4's evaluation ID, user attribution, four scores, total and feedback survived the key conversion. |
-| Security, confidentiality and failure handling | The auth, security, supply-chain, transcript, worker and evidence tests ran in the backend suite. Current-tree source scan and Gitleaks 8.24.3 passed after replacing a fixed unit-test signing fixture with random bytes. Both npm audits returned zero vulnerabilities. Marker checks found neither synthetic speech nor prompt markers in the test output, PostgreSQL logs or database dump. |
+| Security, confidentiality and failure handling | The auth, security, supply-chain, transcript, worker and evidence tests ran in the backend suite. Current-tree source scan and Gitleaks 8.24.3 passed after replacing a fixed unit-test signing fixture with random bytes. The source scan and Gitleaks also passed on the Search update. Both npm audits returned zero vulnerabilities at the Week 5 checkpoint. Marker checks found neither synthetic speech nor prompt markers in the test output, PostgreSQL logs or database dump. |
 | Services, privacy and restore | Compose reverse-proxy, CSP, health, hostile Origin and input checks passed. The synthetic request marker was absent from backend, proxy and LiveKit logs. Authenticated LiveKit create/list/delete, lobby admission races, backup/restore and restricted database-role checks passed. |
 | Build limitation | The stock backend Dockerfile completed TypeScript compilation but ran out of Docker VFS disk space while copying runtime dependencies. The service checks used the repository's Node/OpenSSL base and read-only mounted application artifacts in an isolated Compose project. A complete build and smoke test of the **stock final image** on a larger runner is still required. |
-| Offline acceptance command | The same CLI provided below passed with a deterministic 76–76 result and a validated synthetic Search → Fetch exchange. No Windows PowerShell live run was performed by Codex. |
+| Offline acceptance command | The updated CLI passed with 76–76, one approved URL alias selected, and successful combined and standalone Fetch fixtures. Four additional CLI checks using a substituted local transport exercised rejected Search hits, an approved alias, standalone Fetch success and standalone HTTP 403. The simulated provider content and credential were absent from output. |
 
 ## Reproduce offline
 
@@ -89,7 +104,7 @@ node --import tsx scripts/deepseek-acceptance.ts --offline
 if ($LASTEXITCODE -ne 0) { throw 'Offline fixture failed.' }
 ```
 
-**One optional paid scoring request.** This command runs the fixed two-speaker library-hours sample through the frozen-buffer eligibility check and the actual scoring adapter. It prints only validated totals or a safe failure code. The live totals may differ from the fixture. The runner sends no account IDs and writes no database rows. Its single request has a 60-second timeout and no retry.
+**One optional paid scoring request.** The Windows scoring run above already passed. This command runs the fixed two-speaker library-hours sample through the frozen-buffer eligibility check and the actual scoring adapter. It prints only validated totals or a safe failure code. The live totals may differ from the fixture. The runner sends no account IDs and writes no database rows. Its single request has a 60-second timeout and no retry.
 
 ```powershell
 if ([string]::IsNullOrWhiteSpace($env:DEEPSEEK_API_KEY)) { throw 'Process-scoped DEEPSEEK_API_KEY is absent.' }
@@ -97,12 +112,21 @@ node --import tsx scripts/deepseek-acceptance.ts --live-score
 if ($LASTEXITCODE -ne 0) { throw 'Live score acceptance did not pass.' }
 ```
 
-**Separate optional paid retrieval check.** This makes one Search request for the public IANA Example Domains page and at most one Fetch request, with one 60-second budget and no retries. It sends no debate text. Fetch proceeds only if Search returns the exact allowlisted IANA URL. `NO_APPROVED_SEARCH_HIT` means Fetch was skipped and its live acceptance remains open. HTTP and parsing failures end the check. Record only the date, branch SHA, mode, exit code and printed result. Proving the tools are reachable still leaves a human review of the evidence and provider terms before rollout.
+**Optional paid Search → Fetch check.** From the updated branch's `backend` directory, run this block to test search selection end to end. It makes one Search request and at most one Fetch within a shared 60-second budget, with no retries. A run that prints `NO_APPROVED_SEARCH_HIT` stops after Search. Use the selection counts above to interpret it. The standalone probe requires a separate invocation.
 
 ```powershell
 node --import tsx scripts/deepseek-acceptance.ts --live-tools
-if ($LASTEXITCODE -ne 0) { throw 'Live retrieval acceptance did not pass.' }
+if ($LASTEXITCODE -ne 0) { throw 'Live retrieval acceptance did not pass. Record the status and selection counts.' }
 ```
+
+**Optional paid Fetch-only check.** Run this block independently in the same PowerShell session to check Fetch connectivity even if Search selected nothing. It makes exactly one provider request for the fixed IANA Example Domains page and validates a bounded, nonblank Markdown response. It skips Search and scoring. A pass establishes provider Fetch connectivity and response shape only. The combined check still needs its own successful live run.
+
+```powershell
+node --import tsx scripts/deepseek-acceptance.ts --live-fetch
+if ($LASTEXITCODE -ne 0) { throw 'Standalone Fetch acceptance did not pass.' }
+```
+
+Record the date, branch SHA, mode, exit code and runner status/counts. Neither revised tools command has a reported live result yet.
 
 ## Remaining review
 

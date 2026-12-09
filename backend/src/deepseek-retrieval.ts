@@ -38,12 +38,33 @@ function decode(reply: ToolReply): unknown {
   return JSON.parse(reply.body);
 }
 
+export function readFetchedContent(reply: ToolReply): string {
+  return fetchedPage.parse(decode(reply)).content;
+}
+
+export type SearchCounts = {
+  returned: number;
+  exact: number;
+  alias: number;
+  unapproved: number;
+  untitled: number;
+  duplicate: number;
+};
+
+type SearchOptions = {
+  // Only the acceptance runner supplies aliases. Every resolved destination
+  // must independently appear in the same server-owned approved URL set.
+  resolveAlias?: (raw: string) => string | undefined;
+  onSearch?: (counts: Readonly<SearchCounts>) => void;
+};
+
 // approvedUrls is the server-owned reference collection. No browser or model
 // URL can be passed to Fetch, even when the Search reply contains one.
 export function* retrieveDeepSeekPages(
   query: string,
   approvedUrls: ReadonlySet<string>,
   maxPages = 3,
+  options: SearchOptions = {},
 ): Generator<ToolRequest, { url: string; title: string; content: string }[], ToolReply> {
   query = query.trim();
   if (!query || [...query].length > 128 || !Number.isInteger(maxPages) || maxPages < 1 || maxPages > 3)
@@ -53,14 +74,39 @@ export function* retrieveDeepSeekPages(
     body: { query, count: 3, need_content: false },
   };
   const { results } = searchPage.parse(decode(search));
-  const pages = [];
-  const seen = new Set<string>();
+  const counts: SearchCounts = {
+    returned: results.length,
+    exact: 0,
+    alias: 0,
+    unapproved: 0,
+    untitled: 0,
+    duplicate: 0,
+  };
+  const selected = new Map<string, string>();
   for (const result of results) {
-    if (!approvedUrls.has(result.url) || !result.title.trim() || seen.has(result.url)) continue;
-    seen.add(result.url);
-    const fetched = yield { url: 'https://api.deepseek.com/v1/tools/fetch', body: { url: result.url } };
-    const { content } = fetchedPage.parse(decode(fetched));
-    pages.push({ url: result.url, title: result.title, content });
+    const url = approvedUrls.has(result.url) ? result.url : options.resolveAlias?.(result.url);
+    if (!url || !approvedUrls.has(url)) {
+      counts.unapproved++;
+      continue;
+    }
+    if (!result.title.trim()) {
+      counts.untitled++;
+      continue;
+    }
+    if (selected.has(url)) {
+      counts.duplicate++;
+      continue;
+    }
+    selected.set(url, result.title);
+    if (url === result.url) counts.exact++;
+    else counts.alias++;
+  }
+  options.onSearch?.(counts);
+
+  const pages = [];
+  for (const [url, title] of selected) {
+    const fetched = yield { url: 'https://api.deepseek.com/v1/tools/fetch', body: { url } };
+    pages.push({ url, title, content: readFetchedContent(fetched) });
     if (pages.length === maxPages) break;
   }
   return pages;
