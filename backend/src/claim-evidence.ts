@@ -1,3 +1,4 @@
+import { retrieveDeepSeekPages, type ToolRequest, type ToolReply } from './deepseek-retrieval.js';
 import { z } from 'zod';
 import type { Members } from './evaluation-contracts.js';
 import { deepSeekJsonRequest, decodeChatAnswer } from './provider-json.js';
@@ -146,15 +147,47 @@ export interface EvidenceAdapter {
   retrieve(fact: Fact): readonly Reference[];
   verify(fact: Fact, records: readonly Reference[]): unknown;
 }
+const approvedUrls = new Set<string>(references.map((r) => r.url));
+function replayReferenceSearch(fact: Fact) {
+  const terms =
+    fact.subject === 'other' ? fact.claimParaphrase.toUpperCase().split(/[^A-Z]+/) : [fact.subject];
+  const matches = references.filter((r) => fact.subject === 'HTTP and HTTPS' || terms.includes(r.protocol));
+  const query =
+    fact.subject === 'other' ? [...fact.claimParaphrase].slice(0, 128).join('') : paraphrase(fact);
+  const replay = (request: ToolRequest): ToolReply => {
+    if ('query' in request.body) {
+      return {
+        status: 200,
+        body: JSON.stringify({
+          results: matches.map((r) => ({
+            title: r.title,
+            url: r.url,
+            snippet: r.passage,
+            date: null,
+          })),
+        }),
+      };
+    }
+    const { url } = request.body;
+    const record = matches.find((r) => r.url === url);
+    return record
+      ? { status: 200, body: JSON.stringify({ content: record.passage }) }
+      : { status: 404, body: '' };
+  };
+  const retrieval = retrieveDeepSeekPages(query, approvedUrls);
+  let step = retrieval.next();
+  while (!step.done) step = retrieval.next(replay(step.value));
+  return step.value.map((page) => {
+    const reference = references.find(
+      (r) => r.url === page.url && r.title === page.title && r.passage === page.content,
+    );
+    if (!reference) throw new Error('INVALID_SOURCE');
+    return reference;
+  });
+}
 export const offlineAdapter: EvidenceAdapter = {
   extract,
-  retrieve(fact) {
-    if (fact.subject === 'other') {
-      const terms = fact.claimParaphrase.toUpperCase().split(/[^A-Z]+/);
-      return references.filter((r) => terms.includes(r.protocol));
-    }
-    return references.filter((r) => fact.subject === 'HTTP and HTTPS' || r.protocol === fact.subject);
-  },
+  retrieve: replayReferenceSearch,
   verify(fact, records) {
     return {
       findings: records.map((r) => ({
@@ -232,6 +265,15 @@ export function verifyOffline(
       !retrieved.every((r) => ids.has(r.id))
     )
       throw new Error('INVALID_CITATION');
+    if (
+      'port' in fact &&
+      retrieved.some(
+        (r) =>
+          findings.find((f) => f.id === r.id)?.relation !==
+          (fact.port === r.port ? 'supports' : 'contradicts'),
+      )
+    )
+      throw new Error('INCONSISTENT_VERDICT');
     const relevant = findings.filter((f) => f.relation !== 'irrelevant');
     const supports = relevant.some((f) => f.relation === 'supports');
     const opposes = relevant.some((f) => f.relation === 'contradicts');

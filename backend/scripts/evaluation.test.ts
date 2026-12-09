@@ -200,7 +200,8 @@ it('rejects a handoff flagged as incomplete even when it contains text', async (
 });
 
 it.each(['qwen','deepseek'] as const)('exercises the %s JSON-mode wire contract and validates its returned scores',async vendor => {
-  const adapter = configuredProvider({...config,EVALUATION_PROVIDER:vendor,EVALUATION_QWEN_WORKSPACE:'ws-demo'})!;
+  const model = vendor === 'deepseek' ? 'deepseek-flash' : config.EVALUATION_MODEL;
+  const adapter = configuredProvider({...config,EVALUATION_MODEL:model,EVALUATION_PROVIDER:vendor,EVALUATION_QWEN_WORKSPACE:'ws-demo'})!;
   const reply = (content: string) => Response.json({ choices:[{index:0,finish_reason:'stop',
     message:{role:'assistant',content,reasoning_content:null}}],usage:{completion_tokens:90}});
   const bad = fixtureScores();
@@ -218,7 +219,7 @@ it.each(['qwen','deepseek'] as const)('exercises the %s JSON-mode wire contract 
     : 'https://api.deepseek.com/chat/completions');
   expect(init).toMatchObject({method:'POST',redirect:'error',signal,headers:{Authorization:'Bearer synthetic'}});
   const payload = JSON.parse(init.body);
-  expect(payload).toEqual({model:config.EVALUATION_MODEL,max_tokens:1000,response_format:{type:'json_object'},
+  expect(payload).toEqual({model,max_tokens:1000,response_format:{type:'json_object'},
     ...(vendor === 'qwen' ? {enable_thinking:false} : {thinking:{type:'disabled'}}),
     messages:[{role:'system',content:expect.stringContaining('JSON object')},{role:'user',content:input}]});
   expect(payload.messages[0].content).toContain(feedbackOptions[0]);

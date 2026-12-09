@@ -132,3 +132,12 @@ it('preserves uncertainty for a public statistic outside the reference corpus', 
   ]);
   expect(JSON.stringify(claims)).not.toContain('Library visits rose');
 });
+
+it('rejects a verdict inconsistent with the referenced port', () => {
+  expect(() =>
+    verifyOffline(input('HTTP defaults to port 80.'), members, {
+      ...offlineAdapter,
+      verify: () => ({ findings: [{ id: 'http-scheme', relation: 'contradicts' }] }),
+    }),
+  ).toThrow('INCONSISTENT_VERDICT');
+});
