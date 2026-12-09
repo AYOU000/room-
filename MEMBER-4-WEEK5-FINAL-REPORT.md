@@ -1,6 +1,6 @@
 # Member 4 Week 5 final report
 
-**Offline acceptance passed.** The Week 5 implementation scored a synthetic two-speaker debate, checked claims against retrieved references, committed the derived results atomically and served them through private history. The latest backend run passed **195 tests**. The preceding Week 5 verification passed **96 frontend and 9 PostgreSQL tests**. On Windows, the operator validated synthetic DeepSeek Flash scoring (72–68). Live Search returned a valid response with no selected source. Live Fetch, end-to-end live retrieval and the stock production container image still need acceptance.
+**Offline acceptance passed.** The Week 5 implementation scored a synthetic two-speaker debate, checked claims against retrieved references, committed the derived results atomically and served them through private history. The last full backend run passed **195 tests**. The source-selection follow-up passed **31 focused retrieval and evidence tests**. The preceding Week 5 verification passed **96 frontend and 9 PostgreSQL tests**. On Windows at `6f33e85`, the operator reached all three DeepSeek endpoints. Synthetic scoring passed (72–68), standalone Fetch passed (HTTP 200), and Search returned three unapproved results (HTTP 200). End-to-end live retrieval and the stock production container image still need acceptance.
 
 The Week 5 branch starts at the frontend hotfix `671b6a4`, four commits above team `main` at `1a3cae8`. The checkpoint was published as `0435dd9`. Code revision `a51d3cc` adds DeepSeek tools replay, the synthetic acceptance command and the signed-in history path. No production database was accessed. [Week 5 PR #17](https://github.com/AYOU000/room-/pull/17) · [Frontend hotfix #16](https://github.com/AYOU000/room-/pull/16)
 
@@ -39,18 +39,25 @@ The contract was checked against DeepSeek's official Harness documentation and i
 
 ## Windows acceptance results
 
-| Operator's run before the Search update | Result |
+| Windows operator check | Result |
 |---|---|
-| Offline scoring | PASS, 76–76 |
-| Offline Search and Fetch | PASS |
-| Live scoring, `deepseek-flash` | PASS, 72–68 on the synthetic library-hours debate |
-| Live tools | `NO_APPROVED_SEARCH_HIT`. Search returned HTTP 200 and its body passed schema validation. Fetch was skipped. |
+| Earlier offline checks | Scoring PASS, 76–76. Search and Fetch PASS. |
+| Live scoring at `6f33e85` | PASS, 72–68 on the synthetic debate with `deepseek-flash`. |
+| Standalone live Fetch at `6f33e85` | HTTP 200, PASS. The fixed IANA URL returned bounded, nonblank content. |
+| Live Search at `6f33e85` | HTTP 200. Three rows returned, zero exact matches, zero accepted aliases, three unapproved. |
+| Combined live retrieval at `6f33e85` | `NO_APPROVED_SEARCH_HIT`. Selection stopped before Fetch. No search-derived citation was produced. |
 
-The old runner searched for `site:iana.org/help/example-domains IANA Example Domains` and required a nonblank title and the exact URL `https://www.iana.org/help/example-domains` among the first three results. Its output cannot distinguish an empty result set, a different page or URL spelling, or an approved URL with a blank title.
+All three API operations are reachable from the operator's Windows machine. The previous query, `site:iana.org example domains`, selected from two named IANA pages. All three URLs missed that policy. The counters do not identify those pages or establish whether any would have supported the claim.
 
-The revised acceptance query is `site:iana.org example domains`. It considers up to three results and can fetch one of two IANA documents, `https://www.iana.org/help/example-domains` or `https://www.iana.org/domains/reserved`. For these two whole documents only, the runner recognizes the apex and www host, case-insensitive HTTPS scheme and host, explicit port 443, one trailing slash and an in-page fragment. It sends the configured canonical URL to the fixed provider endpoint. Other destinations, query strings, user information, non-default ports and rewritten paths fail selection. HTTP redirects on requests to the provider are rejected. ROOM's application evidence collection still requires an exact source identity, including section fragments.
+### Safe discovery and combined retrieval
 
-The live runner prints the operation and numeric provider HTTP status. After a valid Search response, `returned` counts all rows. `exact` and `alias` count unique titled matches before the one-page Fetch limit. `untitled`, `duplicate` and `unapproved` count skipped rows. `otherIanaUrl` is the subset of unapproved rows at the recognized IANA origin. These diagnostics contain no result URLs, titles, snippets, response bodies, transcripts, request headers or credentials. The standalone Fetch probe accepts no URL input and produces no citation.
+The follow-up uses the fixed query `RFC 2606 Reserved Top Level DNS Names example.com` for one synthetic claim, “example.com is reserved for use in examples.” RFC 2606 section 3 lists the named domain. The catalog contains the two IANA documents and three publisher representations of that RFC. Selection requires a titled result from the current Search and an exact or explicitly recognized spelling of one catalog entry. It takes the first eligible result in provider rank order. [IANA Example Domains](https://www.iana.org/help/example-domains) · [IANA Reserved Domains](https://www.iana.org/domains/reserved) · [RFC Editor text](https://www.rfc-editor.org/rfc/rfc2606.txt) · [RFC Editor HTML](https://www.rfc-editor.org/rfc/rfc2606.html) · [IETF Datatracker HTML](https://datatracker.ietf.org/doc/html/rfc2606)
+
+Only catalog HTTPS destinations can enter the provider Fetch request. Whole-document alias handling recognizes scheme/host case, port 443, and in-page fragments. The two IANA entries also support the apex host and one trailing slash. Credentials, query strings, other ports, rewritten paths and unknown destinations remain ineligible. Known RFC information pages are counted for review and skipped. Results cannot add a source to the catalog. To add one, review the publisher's document independently, pin the exact destination and expected passage, and exercise positive and rejection fixtures in the PR.
+
+Search emits counts for returned, exact, alias, unapproved, untitled and duplicate rows. Within unapproved results, `otherIanaUrl` and `otherStandardsUrl` count recognized publisher origins. `catalogLanding` is a subset of `otherStandardsUrl` for the two known RFC landing pages. An all-rejected response stops before Fetch. On success, the runner emits only a catalog ID, configured title, canonical URL and UTC access time. Provider URLs, titles, snippets, Markdown and credentials are excluded from diagnostics.
+
+Fetch must return the bounded document and the expected publisher-specific passage. A missing passage ends the run with `SOURCE_PASSAGE_NOT_FOUND` and no citation. The search snippet cannot satisfy this check. The acceptance citation is ephemeral. The application continues to use its exact section-level citation validator and offline evidence provider. DeepSeek does not attest to the final publisher redirect or the authenticity of the returned content. This passage check covers the one synthetic claim.
 
 ## Verification record
 
@@ -65,7 +72,17 @@ Linux, Node 24.22.3, npm 11.19.1, Prisma 6.19.3 and PostgreSQL 16.15. All transc
 | Security, confidentiality and failure handling | The auth, security, supply-chain, transcript, worker and evidence tests ran in the backend suite. Current-tree source scan and Gitleaks 8.24.3 passed after replacing a fixed unit-test signing fixture with random bytes. The source scan and Gitleaks also passed on the Search update. Both npm audits returned zero vulnerabilities at the Week 5 checkpoint. Marker checks found neither synthetic speech nor prompt markers in the test output, PostgreSQL logs or database dump. |
 | Services, privacy and restore | Compose reverse-proxy, CSP, health, hostile Origin and input checks passed. The synthetic request marker was absent from backend, proxy and LiveKit logs. Authenticated LiveKit create/list/delete, lobby admission races, backup/restore and restricted database-role checks passed. |
 | Build limitation | The stock backend Dockerfile completed TypeScript compilation but ran out of Docker VFS disk space while copying runtime dependencies. The service checks used the repository's Node/OpenSSL base and read-only mounted application artifacts in an isolated Compose project. A complete build and smoke test of the **stock final image** on a larger runner is still required. |
-| Offline acceptance command | The updated CLI passed with 76–76, one approved URL alias selected, and successful combined and standalone Fetch fixtures. Four additional CLI checks using a substituted local transport exercised rejected Search hits, an approved alias, standalone Fetch success and standalone HTTP 403. The simulated provider content and credential were absent from output. |
+| Offline acceptance command | At `6f33e85` the CLI passed with 76–76, one approved IANA URL alias selected, and successful combined and standalone Fetch fixtures. Four additional CLI checks using a substituted local transport exercised rejected Search hits, an approved alias, standalone Fetch success and standalone HTTP 403. The simulated provider content and credential were absent from output. |
+
+**Source-selection regression.** Backend typecheck and 31/31 focused tests in `deepseek-retrieval.test.ts` and `claim-evidence.test.ts` passed. The updated offline CLI saw three fixture results, rejected two, fetched one catalog alias and emitted the RFC 2606 citation. The all-rejected regression issued zero Fetch requests. Unrelated content from an approved URL failed the passage check. The matcher also recognized section 3 in a full plain-text RFC mirror with the original page break. The cloud could not retrieve the publisher URLs directly. The mirror was used only to check text formatting. [Pinned RFC text used for the formatting check](https://github.com/croit/rfc/blob/ee53e8efb9ea267c7aff7c621fd8a62ae3025df8/rfc2606.txt)
+
+To reproduce the focused run from an installed `backend` checkout:
+
+```sh
+npm run typecheck
+npm exec -- vitest run scripts/deepseek-retrieval.test.ts scripts/claim-evidence.test.ts
+node --import tsx scripts/deepseek-acceptance.ts --offline
+```
 
 ## Reproduce offline
 
@@ -112,7 +129,7 @@ node --import tsx scripts/deepseek-acceptance.ts --live-score
 if ($LASTEXITCODE -ne 0) { throw 'Live score acceptance did not pass.' }
 ```
 
-**Optional paid Search → Fetch check.** From the updated branch's `backend` directory, run this block to test search selection end to end. It makes one Search request and at most one Fetch within a shared 60-second budget, with no retries. A run that prints `NO_APPROVED_SEARCH_HIT` stops after Search. Use the selection counts above to interpret it. The standalone probe requires a separate invocation.
+**Optional paid Search → Fetch check.** From the updated branch's `backend` directory, run this block to test search selection end to end. It makes one Search request and at most one Fetch within a shared 60-second budget, with no retries. A run that prints `NO_APPROVED_SEARCH_HIT` stops after Search. Use the selection counts above to interpret it. A successful run prints a catalog citation after validating the fetched passage. This is the one remaining live retrieval check. The scoring and standalone Fetch checks already passed at `6f33e85`.
 
 ```powershell
 node --import tsx scripts/deepseek-acceptance.ts --live-tools
@@ -126,7 +143,7 @@ node --import tsx scripts/deepseek-acceptance.ts --live-fetch
 if ($LASTEXITCODE -ne 0) { throw 'Standalone Fetch acceptance did not pass.' }
 ```
 
-Record the date, branch SHA, mode, exit code and runner status/counts. Neither revised tools command has a reported live result yet.
+Record the date, branch SHA, mode, exit code and runner status/counts. Record the catalog citation on a successful combined run. The updated Search → selection → Fetch → passage → citation path has been exercised with offline data only.
 
 ## Remaining review
 

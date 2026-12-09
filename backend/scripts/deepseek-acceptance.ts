@@ -6,7 +6,12 @@ import { configuredProvider } from '../src/evaluation-provider.js';
 import { maxToolBytes, type ToolReply, type ToolRequest } from '../src/deepseek-retrieval.js';
 import { fixtureProvider } from './evaluation-fixture.js';
 
-import { fetchAcceptance, replayAcceptance, searchAcceptance } from './deepseek-acceptance-tools.js';
+import {
+  exampleDomainEvidence,
+  fetchAcceptance,
+  replayAcceptance,
+  searchAcceptance,
+} from './deepseek-acceptance-tools.js';
 
 function scoreInput(members: Members) {
   const buffer = new TranscriptBuffer(randomUUID(), members, 120000);
@@ -109,7 +114,9 @@ async function main() {
       searchAcceptance((counts) => console.log('Search selection:', JSON.stringify(counts))),
     );
     if (!pages.length) throw new Error('NO_APPROVED_SEARCH_HIT');
-    console.log('PASS search result and bounded Fetch Markdown for an approved IANA page.');
+    const evidence = exampleDomainEvidence(pages[0]);
+    console.log('PASS search-derived evidence for the synthetic example.com claim:', evidence.sourceId);
+    console.log('Validated citation:', JSON.stringify(evidence.citation));
   }
   if (mode === '--offline' || mode === '--live-fetch') {
     await run(fetchAcceptance());
@@ -120,7 +127,7 @@ main().catch((error) => {
   // Never print provider bodies, requests, tokens, or model-generated error text.
   const code =
     error instanceof Error &&
-    /^(CHOOSE_ONE_MODE|MISSING_PROCESS_KEY|INVALID_CONFIGURATION|NO_APPROVED_SEARCH_HIT|TOOL_HTTP_\d{3}|EMPTY_RESPONSE|RESPONSE_TOO_LARGE)$/.test(
+    /^(CHOOSE_ONE_MODE|MISSING_PROCESS_KEY|INVALID_CONFIGURATION|NO_APPROVED_SEARCH_HIT|SOURCE_PASSAGE_NOT_FOUND|TOOL_HTTP_\d{3}|EMPTY_RESPONSE|RESPONSE_TOO_LARGE)$/.test(
       error.message,
     )
       ? error.message
