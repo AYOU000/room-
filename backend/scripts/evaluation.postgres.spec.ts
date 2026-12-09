@@ -96,6 +96,7 @@ it('rejects a late write using the database finish timestamp even without a work
 });
 
 it('finishes two real sessions while the synthetic provider is blocked and serves private results through the signed-in API', async () => {
+  vi.stubEnv('EVIDENCE_MODE','offline');
   vi.stubEnv('WHISPERLIVEKIT_URL','ws://fixture.invalid');
   vi.stubEnv('EVALUATION_CONSENT_VERSION','privacy-v1');
   const issuer = 'https://issuer.invalid';
@@ -116,7 +117,7 @@ it('finishes two real sessions while the synthetic provider is blocked and serve
   vi.spyOn(LiveKitTranscription.prototype,'connect').mockImplementation(async function(this:LiveKitTranscription) {
     buffers.push(this.buffer);
     members.forEach((id,i) => this.buffer.bindTrack('TR'+i,id)!({segmentId:randomUUID(),revision:0,startMs:1,endMs:900,
-      text:'reason '.repeat(50) + marker + ' ' + promptMarker,isFinal:true}));
+      text:(i === 0 ? 'HTTP and HTTPS both default to port 443. ' : 'All libraries use HTTPS. ') + 'reason '.repeat(50) + marker + ' ' + promptMarker,isFinal:true}));
   });
   // Replace only RTC/ASR transport and its physical coverage observation. Exercise the real buffer, handoff and store.
   vi.spyOn(LiveKitTranscription.prototype,'finish').mockImplementation(async function(this:LiveKitTranscription) { this.buffer.freeze(); });
@@ -160,9 +161,55 @@ it('finishes two real sessions while the synthetic provider is blocked and serve
     });
     const response = await request(app).get(path).set('Authorization',token).expect(200);
     expect(response.headers['cache-control']).toContain('no-store');
-    expect(response.body).toMatchObject({modelId:'synthetic-fixture',status:'completed',claimChecks:[],evidenceVerification:'disabled'});
+    expect(response.body).toMatchObject({modelId:'synthetic-fixture',status:'completed',evidenceVerification:'offline'});
+    expect(response.body.claimChecks.map((c:{verdict:string}) => c.verdict).sort()).toEqual(['insufficient_evidence','mixed']);
+    expect(response.body.claimChecks.find((c:{verdict:string}) => c.verdict === 'mixed').sources).toHaveLength(2);
+    const history = await request(app).get('/api/history?view=frontend').set('Authorization',token).expect(200);
+    expect(history.body.entries.find((s:{sessionId:string}) => s.sessionId === claims[0].sessionId).scores).toEqual({you:76,opponent:76});
+    const dto = await request(app).get(path+'?view=dto').set('Authorization',token).expect(200);
+    expect(dto.body.result.claimChecks).toHaveLength(2);
     expect(response.body.participantResults.map((r:{total:number}) => r.total)).toEqual([76,76]);
     const output = JSON.stringify([audits,response.body]);
     expect(output.includes(marker) || output.includes(promptMarker)).toBe(false);
   } finally { release(); runtime.shutdown(); }
+});
+
+it('serves stored scores to a Member 1 login and revokes access to private history after logout', async () => {
+  vi.stubEnv('AUTH_JWT_SECRET',randomBytes(36).toString('base64url'));
+  const app = createApp({audit:() => {}});
+  try {
+    const email = randomUUID()+'@example.invalid';
+    const password = randomBytes(24).toString('base64url');
+    const registration = await request(app).post('/api/auth/register').send({email,password,displayName:'Fixture Member'}).expect(201);
+    const account = registration.body.user.id;
+    const login = await request(app).post('/api/auth/login').send({email,password}).expect(200);
+    const token = 'Bearer '+login.body.accessToken;
+    const claim = await seed();
+    const pair:Members = [account,members[1]];
+    await db.sessionParticipant.update({where:{sessionId_slot:{sessionId:claim.sessionId,slot:1}},data:{userId:account}});
+    const id = (await store.claim({...claim,members:pair}))!;
+    await store.complete(id,scoreOutput(fixtureScores(),pair),new AbortController().signal);
+    const response = await request(app).get('/api/history?view=frontend').set('Authorization',token).expect(200);
+    expect(response.body.entries).toMatchObject([{sessionId:claim.sessionId,scores:{you:76,opponent:76}}]);
+    const path = '/api/sessions/'+claim.sessionId+'/result';
+    await request(app).get(path).set('Authorization',token).expect(200);
+    await request(app).post('/api/auth/logout').set('Origin','http://localhost:8080')
+      .set('Authorization',token).set('Cookie',login.get('Set-Cookie')!.map(c => c.split(';')[0]).join('; '))
+      .set('X-CSRF-Token',login.body.csrfToken).send({}).expect(200);
+    await request(app).get(path).set('Authorization',token).expect(401);
+  } finally { app.locals.sessionRuntime.shutdown(); }
+});
+
+it('keeps pre-guard history readable through the archived presentation with missing scores and no fabricated citation',async () => {
+  const claim = await seed();
+  const session = await db.debateSession.update({where:{id:claim.sessionId},data:{
+    evaluationStatus:'COMPLETED',evaluation:{create:{guarded:false,status:'COMPLETED',rubricVersion:'previous',
+      modelId:'old fixture',evaluatedAt:new Date(),claimChecks:{create:{claimParaphrase:'Historical claim',
+        verdict:'supported',sources:{create:{title:'Old note',citationNote:'no retrieval timestamp'}}}}}},
+  }});
+  expect(await store.result(session.id,members[0])).toMatchObject({failureCode:'HISTORICAL_RESULT',participantResults:[]});
+  const {getFrontendSessionResultForUser} = await import('../src/evaluation-history.js');
+  expect(await getFrontendSessionResultForUser(db,session.id,members[0])).toMatchObject({
+    state:'completed',participants:[{total:null},{total:null}],claims:[{participantId:'',source:null,label:'insufficient'}],
+  });
 });

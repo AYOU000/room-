@@ -1,1 +1,2 @@
 *.sh text eol=lf
+backend/prisma/migrations/**/migration.sql text eol=lf

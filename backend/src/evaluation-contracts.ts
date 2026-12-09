@@ -1,3 +1,4 @@
+import { checkedClaim } from './claim-evidence.js';
 import { z } from 'zod';
 import type { Segment } from './transcript-buffer.js';
 
@@ -49,7 +50,7 @@ export function prepareInput(topic: string, segments: Segment[], members: Member
   return Buffer.byteLength(data) <= maxInputBytes ? data : null;
 }
 
-export const failureCodes = z.enum(['INPUT_INELIGIBLE','INPUT_LOST','PROVIDER_DISABLED','CONSENT_REQUIRED',
+export const failureCodes = z.enum(['HISTORICAL_RESULT','INPUT_INELIGIBLE','INPUT_LOST','PROVIDER_DISABLED','CONSENT_REQUIRED',
   'QUEUE_FULL','EXPIRED','PROVIDER_ERROR','PROVIDER_TIMEOUT','INVALID_OUTPUT','STORAGE_ERROR']);
 export type FailureCode = z.infer<typeof failureCodes>;
 const metadata = { sessionId: z.uuid(), rubricVersion: z.literal(rubricVersion), assessmentNotice: z.literal(assessmentNotice),
@@ -58,6 +59,6 @@ const participant = z.strictObject({ participantId: z.uuid(), ...criteria, total
 export const resultSchema = z.discriminatedUnion('status', [
   z.strictObject({ ...metadata, status: z.enum(['pending','processing']), modelId: z.string().nullable(), evaluatedAt: z.null(), failureCode: z.null(), participantResults: z.tuple([]) }),
   z.strictObject({ ...metadata, status: z.enum(['failed','unavailable']), modelId: z.string().nullable(), evaluatedAt: z.iso.datetime().nullable(), failureCode: failureCodes, participantResults: z.tuple([]) }),
-  z.strictObject({ ...metadata, status: z.literal('completed'), modelId: z.string(), evaluatedAt: z.iso.datetime(), failureCode: z.null(), participantResults: z.tuple([participant,participant]) }),
+  z.strictObject({ ...metadata, status: z.literal('completed'), evidenceVerification:z.enum(['disabled','offline','unavailable']), claimChecks:z.array(checkedClaim).max(5), modelId: z.string(), evaluatedAt: z.iso.datetime(), failureCode: z.null(), participantResults: z.tuple([participant,participant]) }),
 ]);
 export type EvaluationResult = z.infer<typeof resultSchema>;

@@ -10,6 +10,7 @@ x-api-env: &api-env
   LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:?Run python3 backend/scripts/configure-local.py}
   LIVEKIT_INTERNAL_URL: ${LIVEKIT_INTERNAL_URL:-http://livekit:7880}
   WHISPERLIVEKIT_URL: ${WHISPERLIVEKIT_URL:-}
+  AUTH_JWT_SECRET: ${AUTH_JWT_SECRET:-}
   AUTH_ISSUER: ${AUTH_ISSUER:-}
   AUTH_AUDIENCE: ${AUTH_AUDIENCE:-}
   AUTH_JWKS_URL: ${AUTH_JWKS_URL:-}
@@ -50,7 +51,7 @@ services:
     environment:
       NODE_ENV: production
       DATABASE_URL: postgresql://${POSTGRES_USER:-room_admin}:${POSTGRES_PASSWORD:?Run python3 backend/scripts/configure-local.py}@postgres:5432/${POSTGRES_DB:-room_db}?schema=public
-    command: ['sh', '-c', 'npx --no-install prisma migrate deploy']
+    command: ['npm', 'run', 'db:deploy']
     depends_on:
       postgres: {condition: service_healthy}
     networks: [data, outbound]
@@ -86,6 +87,7 @@ services:
     build: *api-build
     environment:
       <<: *api-env
+      EVIDENCE_MODE: ${EVIDENCE_MODE:-disabled}
       EVALUATION_APPROVED: ${EVALUATION_APPROVED:-false}
       EVALUATION_PROVIDER: ${EVALUATION_PROVIDER:-}
       EVALUATION_QWEN_WORKSPACE: ${EVALUATION_QWEN_WORKSPACE:-}

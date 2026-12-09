@@ -8,8 +8,9 @@ import {
   getSessionResultForUser,
   listFrontendHistoryForUser,
   listUserHistory,
-  persistEvaluationTransaction,
+
 } from "../src/evaluation-history.js";
+import { persistEvaluationTransaction } from "./history-fixture.js";
 import { AppError } from "../src/security-errors.js";
 
 function createFakeDb() {
@@ -414,8 +415,8 @@ describe("evaluation persistence, history, and session results", () => {
       expect(frontendResult.claims[0]).toMatchObject({
         participantId: p1Id,
         text: "Time caps improve focus.",
-        label: "supported",
-        source: { title: "Rulebook", url: "https://example.invalid/rules" },
+        label: "insufficient",
+        source: null,
       });
     }
   });

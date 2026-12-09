@@ -20,7 +20,7 @@ import type { SecurityConfig } from './security-config.js';
 
 export function sessionRuntime(db: PrismaClient, service: PrismaRoomLifecycleService, config: SecurityConfig) {
   const store = new PrismaEvaluationStore(db);
-  const worker = new EvaluationWorker(store, configuredProvider(), process.env.EVALUATION_CONSENT_VERSION);
+  const worker = new EvaluationWorker(store, configuredProvider(), process.env.EVALUATION_CONSENT_VERSION, process.env.EVIDENCE_MODE === 'offline');
   const internalUrl = process.env.LIVEKIT_INTERNAL_URL ?? 'http://livekit:7880';
   const rtcUrl = internalUrl.replace(/^http/, 'ws');
   const media = new RoomServiceClient(internalUrl, config.livekitApiKey, config.livekitApiSecret);
@@ -68,7 +68,8 @@ export function sessionRuntime(db: PrismaClient, service: PrismaRoomLifecycleSer
   }
   const preflightSchema = z.strictObject({ microphoneReady: z.boolean() });
   function routes(app: Express, authenticate: RequestHandler) {
-    app.get('/api/sessions/:sessionId/result', authenticate, async (req, res) => {
+    app.get('/api/sessions/:sessionId/result', authenticate, async (req, res, next) => {
+      if (Object.keys(req.query).length === 1 && ['frontend','dto'].includes(String(req.query.view))) return next('route');
       const sessionId = parseInput(uuidSchema, req.params.sessionId);
       const userId = parseInput(uuidSchema, res.locals.authenticatedUserId);
       parseInput(emptyBodySchema, req.query);

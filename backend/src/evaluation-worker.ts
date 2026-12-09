@@ -1,3 +1,4 @@
+import { verifyOffline, noEvidence, type Evidence } from './claim-evidence.js';
 import { scoreOutput, type FailureCode, type Members } from './evaluation-contracts.js';
 import { InvalidOutput, TransientProviderError, type EvaluationProvider } from './evaluation-provider.js';
 import { retentionMs, type Claim, type EvaluationStore } from './evaluation-store.js';
@@ -15,7 +16,7 @@ export class EvaluationWorker {
   private slots = 0;
   private stopped = false;
   constructor(private readonly store: EvaluationStore, private readonly provider?: EvaluationProvider,
-    private readonly consentVersion?: string) {}
+    private readonly consentVersion?: string, private readonly offlineEvidence = false) {}
 
   /** Returns after the durable claim. The request and its retries run independently. */
   submit(request: Claim, input: string | null): Promise<void> {
@@ -125,10 +126,15 @@ export class EvaluationWorker {
         if (!(error instanceof TransientProviderError) || job.controller.signal.aborted || job.deadline - Date.now() <= requestMs) throw error;
         rows = await this.attempt(job);
       }
+      let evidence: Evidence = noEvidence;
+      if (this.offlineEvidence && job.input) {
+        try { evidence = verifyOffline(job.input, job.members); }
+        catch { evidence = {mode:'unavailable',claims:[]}; }
+      }
       job.input = null;
       job.controller.signal.throwIfAborted();
       reason = 'STORAGE_ERROR';
-      await this.store.complete(job.id!, rows, job.controller.signal);
+      await this.store.complete(job.id!, rows, job.controller.signal, evidence);
       this.release(job);
     } catch (error) {
       if (job.controller.signal.aborted) reason = job.controller.signal.reason as FailureCode;

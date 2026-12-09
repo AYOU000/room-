@@ -118,7 +118,7 @@ describe("Auth & Sessions (FR-01, FR-02, FR-03, SEC-03, SEC-04)", () => {
   beforeEach(() => {
     const store = new InMemoryAuthStore();
     const authService = new AuthService(store, {
-      jwtSecret: "test-secret-key-at-least-32-characters-long-2026",
+      jwtSecret: crypto.randomBytes(32).toString("hex"),
       issuer: "room-api",
       audience: "room-client",
     });
