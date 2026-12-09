@@ -1,6 +1,6 @@
 # Member 4 Week 5 final report
 
-**Offline acceptance passed.** The Week 5 implementation scored a synthetic two-speaker debate, checked claims against retrieved references, committed the derived results atomically and served them through private history. The last full backend run passed **195 tests**. The source-selection follow-up passed **31 focused retrieval and evidence tests**. The preceding Week 5 verification passed **96 frontend and 9 PostgreSQL tests**. On Windows at `6f33e85`, the operator reached all three DeepSeek endpoints. Synthetic scoring passed (72–68), standalone Fetch passed (HTTP 200), and Search returned three unapproved results (HTTP 200). End-to-end live retrieval and the stock production container image still need acceptance.
+**Offline acceptance passed.** The Week 5 implementation scored a synthetic two-speaker debate, checked claims against retrieved references, committed the derived results atomically and served them through private history. The last full backend run passed **195 tests**. The source-selection follow-up passed **31 focused retrieval and evidence tests**. The preceding Week 5 verification passed **96 frontend and 9 PostgreSQL tests**. On Windows at `6f33e85`, the operator reached all three DeepSeek endpoints. Synthetic scoring passed (72–68), standalone Fetch passed (HTTP 200), and Search returned three unapproved results (HTTP 200). At `6aa5a25` the Windows operator also passed end-to-end synthetic retrieval. Application-level live acceptance and the stock production image still need verification.
 
 The Week 5 branch starts at the frontend hotfix `671b6a4`, four commits above team `main` at `1a3cae8`. The checkpoint was published as `0435dd9`. Code revision `a51d3cc` adds DeepSeek tools replay, the synthetic acceptance command and the signed-in history path. No production database was accessed. [Week 5 PR #17](https://github.com/AYOU000/room-/pull/17) · [Frontend hotfix #16](https://github.com/AYOU000/room-/pull/16)
 
@@ -46,6 +46,14 @@ The contract was checked against DeepSeek's official Harness documentation and i
 | Standalone live Fetch at `6f33e85` | HTTP 200, PASS. The fixed IANA URL returned bounded, nonblank content. |
 | Live Search at `6f33e85` | HTTP 200. Three rows returned, zero exact matches, zero accepted aliases, three unapproved. |
 | Combined live retrieval at `6f33e85` | `NO_APPROVED_SEARCH_HIT`. Selection stopped before Fetch. No search-derived citation was produced. |
+
+| Windows operator check at `6aa5a25` | Result |
+|---|---|
+| Offline / real DeepSeek scoring | PASS 76–76 / PASS 72–68 |
+| Live Search → selection → Fetch | Search HTTP 200, three results, one approved alias. Fetch HTTP 200. |
+| Search-derived evidence | PASS. Validated RFC 2606, `https://www.rfc-editor.org/rfc/rfc2606.txt`, accessed at `2026-12-09T10:44:06.311Z`. |
+
+This Windows result verifies the synthetic command through citation validation. It did not exercise a ROOM worker, database write or authenticated result view.
 
 All three API operations are reachable from the operator's Windows machine. The previous query, `site:iana.org example domains`, selected from two named IANA pages. All three URLs missed that policy. The counters do not identify those pages or establish whether any would have supported the claim.
 
@@ -129,7 +137,7 @@ node --import tsx scripts/deepseek-acceptance.ts --live-score
 if ($LASTEXITCODE -ne 0) { throw 'Live score acceptance did not pass.' }
 ```
 
-**Optional paid Search → Fetch check.** From the updated branch's `backend` directory, run this block to test search selection end to end. It makes one Search request and at most one Fetch within a shared 60-second budget, with no retries. A run that prints `NO_APPROVED_SEARCH_HIT` stops after Search. Use the selection counts above to interpret it. A successful run prints a catalog citation after validating the fetched passage. This is the one remaining live retrieval check. The scoring and standalone Fetch checks already passed at `6f33e85`.
+**Optional paid Search → Fetch check.** From the updated branch's `backend` directory, run this block to test search selection end to end. It makes one Search request and at most one Fetch within a shared 60-second budget, with no retries. A run that prints `NO_APPROVED_SEARCH_HIT` stops after Search. Use the selection counts above to interpret it. A successful run prints a catalog citation after validating the fetched passage. The Windows operator has passed this check. The scoring and standalone Fetch checks already passed at `6f33e85`.
 
 ```powershell
 node --import tsx scripts/deepseek-acceptance.ts --live-tools
@@ -143,7 +151,7 @@ node --import tsx scripts/deepseek-acceptance.ts --live-fetch
 if ($LASTEXITCODE -ne 0) { throw 'Standalone Fetch acceptance did not pass.' }
 ```
 
-Record the date, branch SHA, mode, exit code and runner status/counts. Record the catalog citation on a successful combined run. The updated Search → selection → Fetch → passage → citation path has been exercised with offline data only.
+Record the date, branch SHA, mode, exit code and runner status/counts. Record the catalog citation on a successful combined run. The operator passed this path at `6aa5a25`.
 
 ## Remaining review
 
