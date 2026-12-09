@@ -1,4 +1,3 @@
-﻿import { LobbyPage } from "../pages/LobbyPage";
 import { EvaluationPage } from "../features/debate-room/EvaluationResult";
 import { LobbyPage } from "../pages/LobbyPage";
 import type { ReactNode } from "react";
@@ -20,12 +19,6 @@ export const routes: RouteObject[] = [
   {
     element: <AppShell />,
     children: [
-      { index: true, element: <HomePage /> },
-      { path: "lobby", element: <LobbyPage /> },
-      { path: "sessions/:sessionId/result", element: <EvaluationPage /> },
-      { path: "dashboard", element: <DashboardPage /> },
-      { path: "room/:sessionId", element: <DebateRoomPage /> },
-      { path: "*", element: <NotFoundPage /> },
       { index: true, element: guard(<HomePage />) },
       { path: "login", element: guard(<LoginPage />) },
       { path: "account", element: guard(<LoginPage />) },

@@ -188,19 +188,6 @@ export const scenarioLabel: Record<ScenarioKey, string> = {
 
 export function sampleScenarioForSession(sessionId: string): ScenarioKey {
   return scenarioOrder.find(key => sampleScenarios[key].sessionId === sessionId) ?? "completed-win";
-// Lookup by sessionId so that clicking a row in Recent Debates lands on a coherent sample.
-// Unknown ids fall back to completed-win.
-const bySessionId: Record<string, SessionResult> = {
-  "s-1042": completedWin,
-  "s-1027": completedTie,
-  "s-1031": incompleteCapture,
-  "s-1039": pending,
-  "s-1020": unavailable,
-  "s-1033": failed,
-};
-
-export function getSampleResult(sessionId: string): SessionResult {
-  return bySessionId[sessionId] ?? { ...completedWin, sessionId };
 }
 
 export function getScenarioForState(state: ResultState, prefer: ScenarioKey): SessionResult {
