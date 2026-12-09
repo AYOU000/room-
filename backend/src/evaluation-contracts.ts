@@ -59,6 +59,6 @@ const participant = z.strictObject({ participantId: z.uuid(), ...criteria, total
 export const resultSchema = z.discriminatedUnion('status', [
   z.strictObject({ ...metadata, status: z.enum(['pending','processing']), modelId: z.string().nullable(), evaluatedAt: z.null(), failureCode: z.null(), participantResults: z.tuple([]) }),
   z.strictObject({ ...metadata, status: z.enum(['failed','unavailable']), modelId: z.string().nullable(), evaluatedAt: z.iso.datetime().nullable(), failureCode: failureCodes, participantResults: z.tuple([]) }),
-  z.strictObject({ ...metadata, status: z.literal('completed'), evidenceVerification:z.enum(['disabled','offline','unavailable']), claimChecks:z.array(checkedClaim).max(5), modelId: z.string(), evaluatedAt: z.iso.datetime(), failureCode: z.null(), participantResults: z.tuple([participant,participant]) }),
+  z.strictObject({ ...metadata, status: z.literal('completed'), evidenceVerification:z.enum(['disabled','offline','live','unavailable']), claimChecks:z.array(checkedClaim).max(5), modelId: z.string(), evaluatedAt: z.iso.datetime(), failureCode: z.null(), participantResults: z.tuple([participant,participant]) }),
 ]);
 export type EvaluationResult = z.infer<typeof resultSchema>;

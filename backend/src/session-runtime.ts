@@ -1,4 +1,5 @@
 import { sessionEventSchema } from './room-contracts.js';
+import { configuredEvidence } from './live-evidence.js';
 import { EvaluationWorker } from './evaluation-worker.js';
 import { configuredProvider } from './evaluation-provider.js';
 import { PrismaEvaluationStore } from './evaluation-store.js';
@@ -20,7 +21,7 @@ import type { SecurityConfig } from './security-config.js';
 
 export function sessionRuntime(db: PrismaClient, service: PrismaRoomLifecycleService, config: SecurityConfig) {
   const store = new PrismaEvaluationStore(db);
-  const worker = new EvaluationWorker(store, configuredProvider(), process.env.EVALUATION_CONSENT_VERSION, process.env.EVIDENCE_MODE === 'offline');
+  const worker = new EvaluationWorker(store, configuredProvider(), process.env.EVALUATION_CONSENT_VERSION, configuredEvidence());
   const internalUrl = process.env.LIVEKIT_INTERNAL_URL ?? 'http://livekit:7880';
   const rtcUrl = internalUrl.replace(/^http/, 'ws');
   const media = new RoomServiceClient(internalUrl, config.livekitApiKey, config.livekitApiSecret);

@@ -1,10 +1,12 @@
 import { retrieveDeepSeekPages, type ToolRequest, type ToolReply } from './deepseek-retrieval.js';
+import { isExampleDomainSource } from './example-domain-evidence.js';
 import { z } from 'zod';
 import type { Members } from './evaluation-contracts.js';
 import { deepSeekJsonRequest, decodeChatAnswer } from './provider-json.js';
 
 // Frozen local reference passages. Source URLs are display metadata. The
 // approved adapter has no HTTP client, URL parameter, or redirect handler.
+export const exampleClaim = 'Reserved use of example.com in documentation.';
 const references = [
   {
     id: 'http-scheme',
@@ -30,7 +32,7 @@ export const citation = z
     url: z.string(),
     accessedAt: z.iso.datetime(),
   })
-  .refine((s) => references.some((r) => r.url === s.url && r.title === s.title));
+  .refine((s) => references.some((r) => r.url === s.url && r.title === s.title) || isExampleDomainSource(s));
 export const verdicts = ['supported', 'contradicted', 'mixed', 'insufficient_evidence'] as const;
 export const checkedClaim = z
   .strictObject({
@@ -40,9 +42,13 @@ export const checkedClaim = z
     explanation: z.string().min(1).max(240),
     sources: z.array(citation).max(3),
   })
-  .refine((c) => (c.verdict === 'insufficient_evidence' ? c.sources.length === 0 : c.sources.length > 0));
+  .refine((c) => (c.verdict === 'insufficient_evidence' ? c.sources.length === 0 : c.sources.length > 0))
+  .refine(c => {
+    if (!c.sources.some(isExampleDomainSource)) return c.claimParaphrase !== exampleClaim || c.verdict === 'insufficient_evidence';
+    return c.claimParaphrase === exampleClaim && c.verdict === 'supported' && c.sources.length === 1;
+  });
 export type CheckedClaim = z.infer<typeof checkedClaim>;
-export type Evidence = { mode: 'disabled' | 'offline' | 'unavailable'; claims: CheckedClaim[] };
+export type Evidence = { mode: 'disabled' | 'offline' | 'live' | 'unavailable'; claims: CheckedClaim[] };
 export const noEvidence: Evidence = { mode: 'disabled', claims: [] };
 
 const portFact = z.strictObject({
@@ -61,6 +67,7 @@ const otherFact = z.strictObject({
 });
 const factSchema = z.union([
   portFact,
+  z.strictObject({subject: z.literal('example domains')}),
   z.strictObject({ subject: z.literal('library HTTPS adoption') }),
   otherFact,
 ]);
@@ -83,6 +90,7 @@ const speechSchema = z.array(
 );
 type Speech = z.infer<typeof speechSchema>;
 function paraphrase(fact: Fact) {
+  if (fact.subject === 'example domains') return exampleClaim;
   if (fact.subject === 'other') return fact.claimParaphrase;
   return 'port' in fact
     ? `Claimed default port for ${fact.subject}: ${fact.port}.`
@@ -92,10 +100,14 @@ function assertions(text: string): Fact[] {
   const facts: Fact[] = [];
   // At the offline boundary accept complete declarative sentences in the
   // fixture language. Never persist the segment, or a substring of it.
-  for (const match of text.matchAll(/[^.!?\n]+[.!?]?/g)) {
+  for (const match of text.matchAll(/(?:[^.!?\n]|\.(?=[\p{L}\p{N}]))+[.!?]?/gu)) {
     const sentence = match[0].trim().toLowerCase();
     if (sentence.endsWith('?')) continue;
     const body = sentence.replace(/[.!]$/, '');
+    if (/^example(?:\.| dot )com is reserved for (?:use in examples|documentation)(?: purposes)?$/.test(body)) {
+      facts.push({subject: 'example domains'});
+      continue;
+    }
     if (body === 'all libraries use https') {
       facts.push({ subject: 'library HTTPS adoption' });
       continue;

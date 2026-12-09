@@ -44,7 +44,7 @@ function SignedInLobby({auth}: {auth:AuthSession}) {
   const stamp = Date.parse(snapshot.session.serverTime);
   if (stamp < newest.current) return;
   if (Number.isFinite(stamp)) newest.current = stamp;
-  const signature = JSON.stringify([snapshot.room.id,snapshot.room.title,snapshot.room.description,snapshot.room.durationSeconds]);
+  const signature = JSON.stringify([snapshot.requiredConsentVersion,snapshot.room.id,snapshot.room.title,snapshot.room.description,snapshot.room.durationSeconds]);
   if (settings.current !== signature) {
    setConsent(false);
    setTopic(snapshot.room.title);
@@ -119,8 +119,9 @@ function SignedInLobby({auth}: {auth:AuthSession}) {
  {creator && <button disabled={busy || room.participants.length !== 2 || room.participants.some(p => !p.ready || p.connection !== 'connected')} onClick={() => void perform(async () => apply(await roomRequest<RoomSnapshot>(auth.accessToken,`/rooms/${room.room.id}/start`,'POST',{})))}>Start discussion</button>}
  {creator && <form className="space-y-3 border p-4" onSubmit={e=>{e.preventDefault();void perform(async()=>{apply(await roomRequest<RoomSnapshot>(auth.accessToken,`/rooms/${room.room.id}`,'PATCH',body()));setConsent(false);});}}><h3>Edit topic or duration</h3><button type="button" className="underline" onClick={()=>{setTopic(room.room.title);setDescription(room.room.description??'');setMinutes(room.room.durationSeconds/60);}}>Load current settings</button><fieldset disabled={busy}>{fields}<button className="border px-4 py-2">Save changes</button></fieldset></form>}
  <p>One timed discussion with both microphones available. AI feedback can be wrong. Transcripts are temporary; speech text may be processed by external transcription and AI services. With external scoring enabled, the selected provider receives speech text under its own retention policy. Scores, feedback, claim paraphrases and source citations remain in private history.</p>
+ {room.requiredConsentVersion === 'privacy-evidence-v2' && <p>For eligible factual claims, ROOM may send a fixed public search query and a reviewed publisher URL to DeepSeek. Search and Fetch receive no speech or account identifiers. The verified citation and access time appear in your private results.</p>}
  <label className="block"><input type="checkbox" checked={consent} onChange={e=>setConsent(e.target.checked)} disabled={busy}/> I have reviewed the topic, duration and processing notice and consent.</label>
- <button className="border px-4 py-2" disabled={busy||(!me?.ready&&!consent)} onClick={()=>void perform(async()=>apply(await roomRequest<RoomSnapshot>(auth.accessToken,`/rooms/${room.room.id}/ready`,'POST',{ready:!me?.ready,consentVersion:'privacy-v1'})))}>{me?.ready?'Withdraw readiness':'Ready'}</button>
+ <button className="border px-4 py-2" disabled={busy||(!me?.ready&&!consent)} onClick={()=>void perform(async()=>apply(await roomRequest<RoomSnapshot>(auth.accessToken,`/rooms/${room.room.id}/ready`,'POST',{ready:!me?.ready,consentVersion:room.requiredConsentVersion ?? 'privacy-v1'})))}>{me?.ready?'Withdraw readiness':'Ready'}</button>
  <button className="border px-4 py-2" disabled={busy} onClick={()=>void perform(async()=>{await roomRequest<void>(auth.accessToken,`/rooms/${room.room.id}/leave`,'POST',{});setInvite(null);setParams({});setRoom(null);})}>{creator?'Cancel and leave':'Leave room'}</button>
  </>}
  </>}

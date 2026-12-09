@@ -3,7 +3,8 @@ import { randomUUID } from 'node:crypto';
 import { TranscriptBuffer } from '../src/transcript-buffer.js';
 import { prepareInput, scoreOutput, type Members } from '../src/evaluation-contracts.js';
 import { configuredProvider } from '../src/evaluation-provider.js';
-import { maxToolBytes, type ToolReply, type ToolRequest } from '../src/deepseek-retrieval.js';
+import { type ToolReply, type ToolRequest } from '../src/deepseek-retrieval.js';
+import { callEvidenceTool } from '../src/live-evidence.js';
 import { fixtureProvider } from './evaluation-fixture.js';
 
 import {
@@ -45,36 +46,6 @@ function scoreInput(members: Members) {
   }
 }
 
-async function callTool(request: ToolRequest, key: string, signal: AbortSignal) {
-  const operation = 'query' in request.body ? 'SEARCH' : 'FETCH';
-  console.log('Starting DeepSeek operation:', operation);
-  const response = await fetch(request.url, {
-    method: 'POST',
-    redirect: 'error',
-    signal,
-    headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
-    body: JSON.stringify(request.body),
-  });
-  console.log('DeepSeek', operation, 'HTTP status:', response.status);
-  const reader = response.body?.getReader();
-  if (!reader) throw new Error('EMPTY_RESPONSE');
-  const chunks: Uint8Array[] = [];
-  let bytes = 0;
-  try {
-    if (response.status !== 200) throw new Error('TOOL_HTTP_' + response.status);
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      bytes += value.byteLength;
-      if (bytes > maxToolBytes) throw new Error('RESPONSE_TOO_LARGE');
-      chunks.push(value);
-    }
-    return { status: response.status, body: Buffer.concat(chunks).toString('utf8') };
-  } finally {
-    await reader.cancel().catch(() => {});
-  }
-}
-
 async function main() {
   const args = process.argv.slice(2);
   if (args.length !== 1 || !['--offline', '--live-score', '--live-tools', '--live-fetch'].includes(args[0]))
@@ -104,7 +75,12 @@ async function main() {
     let step = steps.next();
     while (!step.done) {
       const reply =
-        mode === '--offline' ? replayAcceptance(step.value) : await callTool(step.value, key!, signal);
+        mode === '--offline'
+          ? replayAcceptance(step.value)
+          : await callEvidenceTool(step.value, key!, signal, (operation, code) => {
+              if (code === undefined) console.log('Starting DeepSeek operation:', operation);
+              else console.log('DeepSeek', operation, 'HTTP status:', code);
+            });
       step = steps.next(reply);
     }
     return step.value;

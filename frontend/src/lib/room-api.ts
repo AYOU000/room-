@@ -3,6 +3,7 @@ export type RoomSnapshot = {
  room: { id: string; creatorId: string; title: string; description: string | null; durationSeconds: number };
  session: { id: string; state: 'waiting'|'active'|'finishing'|'ended'|'cancelled'; endsAt: string | null; serverTime: string; evaluationStatus: string };
  participants: { participantId: string; slot: number; ready: boolean; connection: string }[];
+ requiredConsentVersion?: 'privacy-evidence-v2';
  inviteCode?: string;
 };
 export class RoomApiError extends Error {
