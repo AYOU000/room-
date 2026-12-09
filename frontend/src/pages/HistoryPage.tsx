@@ -1,4 +1,7 @@
-import { useState } from "react";
+import { useAuthSession, type AuthSession } from "../lib/auth-session";
+import { roomRequest } from "../lib/room-api";
+import type { HistoryPage as HistoryData } from "../features/history/types";
+import { useEffect, useState } from "react";
 import { Button } from "../components/Button";
 import { Kicker } from "../components/Kicker";
 import { EmptyState } from "../features/history/EmptyState";
@@ -93,6 +96,39 @@ function ErrorPanel({ onRetry }: { onRetry: () => void }) {
 }
 
 export function HistoryPage() {
+  const session = useAuthSession();
+  return session ? <MemberHistory key={session.userId} session={session} /> : <HistoryPreview />;
+}
+
+function MemberHistory({session}: {session: AuthSession}) {
+  const [page, setPage] = useState(1);
+  const [attempt, setAttempt] = useState(0);
+  const [result, setResult] = useState<HistoryData | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    setResult(null);
+    setFailed(false);
+    roomRequest<HistoryData>(session.accessToken, `/history?view=frontend&page=${page}&limit=${DEFAULT_PAGE_SIZE}`,
+      "GET", undefined, controller.signal).then(data => {
+      if (!controller.signal.aborted) setResult(data);
+    }).catch(() => {
+      if (!controller.signal.aborted) setFailed(true);
+    });
+    return () => controller.abort();
+  },[session.accessToken,page,attempt]);
+  return <div className="grid gap-5 py-10">
+    <h1 className="font-display text-3xl font-bold">Your past debates</h1>
+    {failed ? <ErrorPanel onRetry={() => setAttempt(n => n+1)} /> :
+      !result ? <LoadingPlaceholder /> : result.entries.length === 0 ? <EmptyState /> :
+      <section className="overflow-hidden rounded-[10px] border border-line bg-card">
+        <HistoryList entries={result.entries} official />
+        <Pagination {...result} onChange={setPage} />
+      </section>}
+  </div>;
+}
+
+function HistoryPreview() {
   const [scenario, setScenario] = useState<Scenario>("normal");
   const [page, setPage] = useState(1);
 

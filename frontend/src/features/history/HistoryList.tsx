@@ -37,7 +37,7 @@ function Result({ entry }: { entry: HistoryEntry }) {
   );
 }
 
-export function HistoryList({ entries }: { entries: HistoryEntry[] }) {
+export function HistoryList({ entries, official = false }: { entries: HistoryEntry[]; official?: boolean }) {
   return (
     <ul aria-label="Debate history">
       {entries.map((entry) => {
@@ -45,7 +45,7 @@ export function HistoryList({ entries }: { entries: HistoryEntry[] }) {
         return (
           <li key={entry.sessionId} className="border-b border-line last:border-b-0">
             <Link
-              to={`/results/${encodeURIComponent(entry.sessionId)}`}
+              to={official ? `/sessions/${encodeURIComponent(entry.sessionId)}/result` : `/results/${encodeURIComponent(entry.sessionId)}`}
               className="grid gap-3 px-5 py-4 transition-colors hover:bg-surface sm:grid-cols-[1fr_auto] sm:items-center sm:gap-6 sm:px-7.5"
             >
               <div className="min-w-0">

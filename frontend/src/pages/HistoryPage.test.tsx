@@ -1,4 +1,5 @@
-import { screen, within } from "@testing-library/react";
+import { setAuthSession } from "../lib/auth-session";
+import { act, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { renderRoute } from "../test/render";
@@ -53,4 +54,25 @@ describe("HistoryPage", () => {
     renderRoute("/dashboard");
     expect(screen.getByRole("link", { name: /full history/i })).toHaveAttribute("href", "/history");
   });
+});
+
+it("opens private results from authenticated history and clears the listing on account change", async () => {
+  const id = "11111111-1111-4111-8111-111111111111";
+  const entry = {sessionId:id,topic:"Private history fixture",startedAt:"2026-11-01T12:00:00Z",
+    durationMinutes:5,opponentName:"Opponent",status:"completed",evaluation:"completed",scores:{you:71,opponent:75}};
+  const fetch = vi.fn(async (url:string, init:RequestInit) => {
+    if (!url.includes("/history?")) return Response.json({status:"ok"});
+    const entries = (init.headers as Record<string,string>).Authorization === "Bearer first" ? [entry] : [];
+    return Response.json({page:1,pageSize:10,totalPages:1,totalEntries:entries.length,entries});
+  });
+  vi.stubGlobal("fetch",fetch);
+  try {
+    setAuthSession({userId:"alice",accessToken:"first"});
+    renderRoute("/history");
+    const row = await screen.findByRole("link",{name:/private history fixture/i});
+    expect(row).toHaveAttribute("href",`/sessions/${id}/result`);
+    act(() => setAuthSession({userId:"bob",accessToken:"second"}));
+    expect(screen.queryByText(entry.topic)).toBeNull();
+    await screen.findByText(/no debates yet/i);
+  } finally { act(() => setAuthSession(null)); }
 });

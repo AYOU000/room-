@@ -16,7 +16,7 @@
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate dev",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.tests.json",
-    "db:deploy": "prisma migrate deploy",
+    "db:deploy": "node scripts/deploy-migrations.cjs",
     "test:lobby": "node --import tsx scripts/lobby-acceptance.ts"
   },
   "keywords": [],

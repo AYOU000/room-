@@ -49,12 +49,6 @@ model User {
   roomsCreated  Room[]               @relation("RoomCreator")
   participants  SessionParticipant[]
   refreshTokens RefreshToken[]
-  id        String   @id @default(uuid()) @db.Uuid
-  createdAt DateTime @default(now())
-
-  results ParticipantResult[]
-  roomsCreated Room[] @relation("RoomCreator")
-  participants SessionParticipant[]
 
   @@map("users")
 }
@@ -80,12 +74,12 @@ model RefreshToken {
 }
 
 model Topic {
-  id          String   @id @default(uuid()) @db.Uuid
-  title       String   @unique @db.VarChar(200)
-  summary     String?  @db.VarChar(1000)
-  active      Boolean  @default(true)
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  id        String   @id @default(uuid()) @db.Uuid
+  title     String   @unique @db.VarChar(200)
+  summary   String?  @db.VarChar(1000)
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
   @@map("topics")
 }
@@ -126,7 +120,6 @@ model DebateSession {
   captureComplete     Boolean           @default(false)
   createdAt           DateTime          @default(now())
 
-  evaluation Evaluation?
   room         Room                 @relation(fields: [roomId], references: [id], onDelete: Cascade)
   participants SessionParticipant[]
   evaluation   Evaluation?
@@ -165,22 +158,16 @@ model Evaluation {
   sessionId       String           @unique @db.Uuid
   status          EvaluationStatus @default(COMPLETED)
   rubricVersion   String           @db.VarChar(64)
-  modelId         String           @db.VarChar(128)
+  modelId         String?          @db.VarChar(128)
   summaryFeedback String?          @db.VarChar(2000)
-  evaluatedAt     DateTime         @default(now())
+  evaluatedAt     DateTime?
+  failureCode     String?          @db.VarChar(40)
+  guarded         Boolean          @default(true)
+  evidenceMode    String           @default("disabled") @db.VarChar(16)
 
   session            DebateSession       @relation(fields: [sessionId], references: [id], onDelete: Cascade)
   participantResults ParticipantResult[]
   claimChecks        ClaimCheck[]
-  id            String @id @default(uuid()) @db.Uuid
-  sessionId     String @unique @db.Uuid
-  modelId       String? @db.VarChar(128)
-  rubricVersion String @db.VarChar(48)
-  status        EvaluationStatus
-  evaluatedAt   DateTime?
-  failureCode   String? @db.VarChar(40)
-  session       DebateSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
-  results       ParticipantResult[]
 
   @@map("evaluations")
 }
@@ -197,7 +184,7 @@ model ParticipantResult {
   feedback      String?  @db.VarChar(2000)
   createdAt     DateTime @default(now())
 
-  evaluation  Evaluation        @relation(fields: [evaluationId], references: [id], onDelete: Cascade)
+  evaluation  Evaluation         @relation(fields: [evaluationId], references: [id], onDelete: Cascade)
   participant SessionParticipant @relation(fields: [participantId], references: [id], onDelete: Cascade)
 
   @@unique([evaluationId, participantId])
@@ -205,15 +192,15 @@ model ParticipantResult {
 }
 
 model ClaimCheck {
-  id            String   @id @default(uuid()) @db.Uuid
-  evaluationId  String   @db.Uuid
-  participantId String?  @db.Uuid
-  claimParaphrase String @db.VarChar(1000)
-  verdict       String   @db.VarChar(64)
-  rationale     String?  @db.VarChar(1500)
-  createdAt     DateTime @default(now())
+  id              String   @id @default(uuid()) @db.Uuid
+  evaluationId    String   @db.Uuid
+  participantId   String?  @db.Uuid
+  claimParaphrase String   @db.VarChar(1000)
+  verdict         String   @db.VarChar(64)
+  rationale       String?  @db.VarChar(1500)
+  createdAt       DateTime @default(now())
 
-  evaluation  Evaluation         @relation(fields: [evaluationId], references: [id], onDelete: Cascade)
+  evaluation  Evaluation          @relation(fields: [evaluationId], references: [id], onDelete: Cascade)
   participant SessionParticipant? @relation(fields: [participantId], references: [id], onDelete: SetNull)
   sources     ClaimSource[]
 
@@ -222,29 +209,16 @@ model ClaimCheck {
 }
 
 model ClaimSource {
-  id           String   @id @default(uuid()) @db.Uuid
-  claimCheckId String   @db.Uuid
-  title        String   @db.VarChar(300)
-  url          String?  @db.VarChar(1000)
-  citationNote String?  @db.VarChar(1000)
-  createdAt    DateTime @default(now())
+  id           String    @id @default(uuid()) @db.Uuid
+  claimCheckId String    @db.Uuid
+  title        String    @db.VarChar(300)
+  url          String?   @db.VarChar(1000)
+  accessedAt   DateTime?
+  citationNote String?   @db.VarChar(1000)
+  createdAt    DateTime  @default(now())
 
   claimCheck ClaimCheck @relation(fields: [claimCheckId], references: [id], onDelete: Cascade)
 
   @@index([claimCheckId])
   @@map("claim_sources")
-}
-  evaluationId    String @db.Uuid
-  userId          String @db.Uuid
-  argumentQuality Int @db.SmallInt
-  reasoning       Int @db.SmallInt
-  relevance       Int @db.SmallInt
-  persuasiveness  Int @db.SmallInt
-  total           Int @db.SmallInt
-  feedback        String @db.VarChar(160)
-  evaluation      Evaluation @relation(fields: [evaluationId], references: [id], onDelete: Cascade)
-  user            User @relation(fields: [userId], references: [id], onDelete: Restrict)
-
-  @@id([evaluationId, userId])
-  @@map("participant_results")
 }

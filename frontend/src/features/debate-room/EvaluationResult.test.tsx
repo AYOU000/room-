@@ -55,3 +55,15 @@ it('discards a response that arrives after sign-out',async () => {
   await act(async () => release());
   expect(screen.queryByText('Tied totals')).toBeNull();
 });
+it('renders retrieved source metadata, attribution and missing evidence on the member result',async () => {
+  const source = {title:'RFC 9110',url:'https://www.rfc-editor.org/rfc/rfc9110.html#section-4.2.1',accessedAt:'2026-12-01T12:00:00.000Z'};
+  server(async () => Response.json({...result('completed'),evidenceVerification:'offline',claimChecks:[
+    {participantId:'alice',claimParaphrase:'HTTP default port',verdict:'supported',explanation:'The reference specifies port 80.',sources:[source]},
+    {participantId:'bob',claimParaphrase:'Library adoption',verdict:'insufficient_evidence',explanation:'No relevant source.',sources:[]},
+  ]}));
+  renderRoute(path);
+  expect(await screen.findByRole('link',{name:source.title})).toHaveAttribute('href',source.url);
+  expect(screen.getByText(source.accessedAt)).toBeInTheDocument();
+  expect(screen.getByText('insufficient evidence')).toBeInTheDocument();
+  expect(screen.getByText('Opponent · Library adoption')).toBeInTheDocument();
+});

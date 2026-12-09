@@ -1,11 +1,15 @@
 import { useEffect, useState } from 'react';
+import { ResultView } from '../results/ResultView';
+import type { SessionResult } from '../results/types';
 import { useParams } from 'react-router';
 import { useAuthSession, type AuthSession } from '../../lib/auth-session';
 import { roomRequest, RoomApiError } from '../../lib/room-api';
 
 type Score = { participantId: string; argumentQuality: number; reasoning: number; relevance: number;
   persuasiveness: number; total: number; feedback: string };
-type Metadata = { sessionId: string; rubricVersion: string; assessmentNotice: string; evidenceVerification: 'disabled'; claimChecks: [] };
+type Claim = { participantId: string; claimParaphrase: string; verdict: 'supported'|'contradicted'|'mixed'|'insufficient_evidence';
+  explanation: string; sources: {title:string; url:string; accessedAt:string}[] };
+type Metadata = { sessionId: string; rubricVersion: string; assessmentNotice: string; evidenceVerification: 'disabled'|'offline'|'unavailable'; claimChecks: Claim[] };
 export type Result = Metadata & (
   | { status: 'pending' | 'processing'; modelId: string | null; evaluatedAt: null; failureCode: null; participantResults: [] }
   | { status: 'failed' | 'unavailable'; modelId: string | null; evaluatedAt: string | null; failureCode: string; participantResults: [] }
@@ -26,6 +30,7 @@ export function EvaluationPage() {
 }
 function MemberResult({ auth, sessionId }: { auth: AuthSession; sessionId: string }) {
   const [result, setResult] = useState<Result | null>(null);
+  const [history, setHistory] = useState<SessionResult | null>(null);
   const [error, setError] = useState('');
   useEffect(() => {
     const controller = new AbortController();
@@ -41,6 +46,13 @@ function MemberResult({ auth, sessionId }: { auth: AuthSession; sessionId: strin
         if (controller.signal.aborted) return;
         if (next.sessionId !== sessionId) throw new Error();
         terminal = next.status !== 'pending' && next.status !== 'processing';
+        if (next.failureCode === 'HISTORICAL_RESULT') {
+          const archived = await roomRequest<SessionResult>(auth.accessToken, '/sessions/' + encodeURIComponent(sessionId) +
+            '/results?view=frontend','GET',undefined,controller.signal);
+          if (controller.signal.aborted) return;
+          if (archived.sessionId !== sessionId) throw new Error();
+          setHistory(archived);
+        }
         setResult(next);
         setError('');
       } catch (cause) {
@@ -59,6 +71,7 @@ function MemberResult({ auth, sessionId }: { auth: AuthSession; sessionId: strin
   }, [auth.accessToken, sessionId]);
   if (error) return <p role="alert">{error}</p>;
   if (!result) return <p role="status">Loading result…</p>;
+  if (history) return <><p>Archived evaluation · historical source provenance may be unavailable.</p><ResultView result={history}/></>;
   return <>
     <p>{result.assessmentNotice}</p>
     {result.status !== 'completed' ? <p role="status">{messages[result.status]}</p> : <>
@@ -70,6 +83,19 @@ function MemberResult({ auth, sessionId }: { auth: AuthSession; sessionId: strin
       </section>)}
       <p>Model {result.modelId} · Rubric {result.rubricVersion} · <time dateTime={result.evaluatedAt}>{new Date(result.evaluatedAt).toLocaleString()}</time></p>
     </>}
-    <p>Evidence verification is not yet enabled.</p>
+    {result.evidenceVerification === 'offline' ? <section aria-label="Claim checks" className="space-y-3">
+      <h2 className="font-bold">Claim checks</h2>
+      <p>Checked against offline references. These findings are separate from the debate scores.</p>
+      {result.claimChecks.length === 0 && <p>No checkable claims matched the offline collection.</p>}
+      {result.claimChecks.map(claim => <article key={claim.participantId + claim.claimParaphrase} className="rounded border p-4">
+        <h3>{claim.participantId === auth.userId ? 'You' : 'Opponent'} · {claim.claimParaphrase}</h3>
+        <p><strong>{claim.verdict.replace('_', ' ')}</strong> · {claim.explanation}</p>
+        <ul>{claim.sources.map(source => <li key={source.url}>
+          <a className="underline" href={source.url} rel="noreferrer" target="_blank">{source.title}</a>
+          {' · '}{source.url}{' · accessed '}<time dateTime={source.accessedAt}>{source.accessedAt}</time>
+        </li>)}</ul>
+      </article>)}
+    </section> : <p>{result.evidenceVerification === 'unavailable' ? 'Evidence verification was unavailable.' :
+      'Evidence verification is not yet enabled.'}</p>}
   </>;
 }

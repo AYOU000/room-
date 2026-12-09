@@ -1,3 +1,4 @@
+import { deepSeekOptions, decodeChatAnswer } from './provider-json.js';
 import { z } from 'zod';
 import { maxInputBytes, modelSchema, systemPrompt } from './evaluation-contracts.js';
 
@@ -28,13 +29,9 @@ function providerSettings(env: NodeJS.ProcessEnv) {
     }
     case 'deepseek':
       return { endpoint: 'https://api.deepseek.com/chat/completions', instructions: jsonModePrompt,
-        options: { max_tokens: 1000, response_format: { type: 'json_object' }, thinking: { type: 'disabled' } } };
+        options: deepSeekOptions };
   }
 }
-
-const envelope = z.object({ choices: z.tuple([z.object({
-  finish_reason: z.literal('stop'), message: z.object({ content: z.string().max(4096), refusal: z.null().optional() }),
-})]) });
 
 async function readAnswer(response: Response) {
   const reader = response.body?.getReader();
@@ -49,8 +46,7 @@ async function readAnswer(response: Response) {
       if (size > 16 * 1024) throw new InvalidOutput();
       parts.push(value);
     }
-    const data = envelope.parse(JSON.parse(Buffer.concat(parts).toString('utf8')));
-    return JSON.parse(data.choices[0].message.content) as unknown;
+    return decodeChatAnswer(JSON.parse(Buffer.concat(parts).toString('utf8')));
   } catch (error) {
     if (error instanceof TransientProviderError) throw error;
     throw new InvalidOutput();
