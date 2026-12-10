@@ -84,7 +84,7 @@ export function DebateRoomPreviewPage() {
     return (
       <div className="grid gap-4 pt-8">
         <ScenarioSwitcher value={scenario} onChange={changeScenario} />
-        <DebateEnded reason={ended} topic={sampleTopic} />
+        <DebateEnded reason={ended} topic={sampleTopic} sessionId={sessionId} />
       </div>
     );
   }

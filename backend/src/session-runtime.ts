@@ -1,4 +1,3 @@
-import { sessionEventSchema, transcriptRevisionSchema, type TranscriptRevision } from './room-contracts.js';
 import { sessionEventSchema } from './room-contracts.js';
 import { configuredEvidence } from './live-evidence.js';
 import { EvaluationWorker } from './evaluation-worker.js';
@@ -70,13 +69,6 @@ export function sessionRuntime(db: PrismaClient, service: PrismaRoomLifecycleSer
   }
   const preflightSchema = z.strictObject({ microphoneReady: z.boolean() });
   function routes(app: Express, authenticate: RequestHandler) {
-    // Revoke media right after a successful finish instead of waiting for the next 1 s tick.
-    app.use('/api/sessions/:sessionId/finish', (req, res, next) => {
-      res.on('finish', () => {
-        const id = uuidSchema.safeParse(req.params.sessionId);
-        if (req.method === 'POST' && res.statusCode === 200 && id.success) void closeMedia(id.data).catch(() => {});
-      });
-      next();
     app.get('/api/sessions/:sessionId/result', authenticate, async (req, res, next) => {
       if (Object.keys(req.query).length === 1 && ['frontend','dto'].includes(String(req.query.view))) return next('route');
       const sessionId = parseInput(uuidSchema, req.params.sessionId);
@@ -128,73 +120,10 @@ export function sessionRuntime(db: PrismaClient, service: PrismaRoomLifecycleSer
         owners: participants.map(p => ({ ownerIdentity: p.userId, participantId: p.userId, slot: p.slot })) };
     });
   }
-  async function encode(id: string, type: 'session.state' | 'transcript.revision', payload: unknown) {
-    const row = await db.debateSession.update({ where: { id }, data: { eventSequence: { increment: 1 } }, select: { eventSequence: true } });
-    return JSON.stringify(sessionEventSchema.parse({ event_id: randomUUID(), session_id: id, type, sequence: row.eventSequence, server_time: new Date().toISOString(), payload }));
-  }
-  async function broadcast(id: string, type: 'session.state' | 'transcript.revision', payload: unknown, only?: WebSocket) {
-    const event = await encode(id, type, payload);
-    for (const [socket, subscription] of clients) if (subscription.session === id && socket.readyState === WebSocket.OPEN && (!only || socket === only)) {
-      try { await member(id, subscription.user); } catch { socket.close(1008); continue; }
-      if (socket.bufferedAmount > 65536) socket.close(1013); else socket.send(event);
-    }
-  }
-  // Ephemeral relay buffer only: latest revision per segment, in memory, dropped when the session leaves ACTIVE.
-  // Nothing here is persisted or logged (privacy). M4 keeps its own copy for evaluation.
-  const MAX_SEGMENTS = 2000;
-  const transcripts = new Map<string, Map<string, TranscriptRevision>>();
-  /** Trusted M4 adapter only. Returns false for duplicate/stale revisions (nothing is relayed). */
-  async function publishTranscript(id: string, input: unknown): Promise<boolean> {
-    const segment = transcriptRevisionSchema.parse(input);
-    const session = await db.debateSession.findUnique({ where: { id }, include: { participants: true } });
-    const draining = session?.state === 'FINISHING' && !session.captureComplete && !!session.endedAt && Date.now() < session.endedAt.getTime() + CAPTURE_DRAIN_MS;
-    if (!session || (session.state !== 'ACTIVE' && !draining)) throw new AppError(409, 'STATE_CONFLICT');
-    if (segment.participant_id !== null && !session.participants.some(p => p.userId === segment.participant_id)) throw new AppError(422, 'INVALID_INPUT');
-    let buffer = transcripts.get(id);
-    if (!buffer) transcripts.set(id, buffer = new Map());
-    const previous = buffer.get(segment.segment_id);
-    if (previous && (previous.revision >= segment.revision || previous.is_final)) return false;
-    if (!previous && buffer.size >= MAX_SEGMENTS) throw new AppError(429, 'RATE_LIMITED');
-    buffer.set(segment.segment_id, segment);
-    await broadcast(id, 'transcript.revision', segment);
-    return true;
-  }
-  // Evaluation status relay. Without a registered adapter, finalization marks evaluation unavailable.
-  let evaluationAdapter = false;
-  const evaluationMoves: Record<string, string[]> = { PENDING: ['PROCESSING', 'FAILED', 'UNAVAILABLE'], PROCESSING: ['COMPLETED', 'FAILED'] };
-  /** Trusted M4 adapter only. Idempotent; illegal transitions throw. */
-  async function setEvaluationStatus(id: string, next: 'PROCESSING' | 'COMPLETED' | 'FAILED' | 'UNAVAILABLE') {
-    const session = await db.debateSession.findUnique({ where: { id } });
-    if (!session) throw new AppError(404, 'NOT_FOUND');
-    if (session.evaluationStatus === next) return;
-    if (!evaluationMoves[session.evaluationStatus]?.includes(next)) throw new AppError(409, 'STATE_CONFLICT');
-    const changed = await db.debateSession.updateMany({ where: { id, evaluationStatus: session.evaluationStatus }, data: { evaluationStatus: next } });
-    if (changed.count === 0) throw new AppError(409, 'STATE_CONFLICT');
-    await broadcast(id, 'session.state', await service.readRoom(session.roomId, (await db.room.findUniqueOrThrow({ where: { id: session.roomId } })).creatorId, new Date()));
-  }
-  // ---- Interruption, shutdown and finalization (M2-W5) ---------------------------------------------
-  const DISCONNECT_GRACE_MS = 60_000;   // proposed SRS default; the debate timer is never paused
-  const CAPTURE_DRAIN_MS = 5_000;       // max wait for final ASR output before freezing the transcript
-  const FINALIZE_HOOK_TIMEOUT_MS = 5_000;
-  const MAX_FINALIZE_ATTEMPTS = 3;
+  const DISCONNECT_GRACE_MS = 60_000;
   const ignoreNotFound = (error: { code?: string; status?: number }) => {
     if (error?.code !== 'not_found' && error?.status !== 404) throw error;
   };
-
-  /**
-   * M4 finalization contract (PROPOSED, confirm with Member 4). The runtime calls this at most once per
-   * session after the capture drain, only for sessions that were ACTIVE. The callback must return as soon as
-   * M4 has accepted the job (never wait for LLM scoring); ENDED does not depend on evaluation. It must be
-   * idempotent per sessionId: a throw/timeout is retried up to 3 times, and a timed-out call may have run.
-   */
-  type FinalizeInfo = { sessionId: string; endReason: string | null; endedAt: Date | null; participants: { participantId: string; slot: number }[] };
-  let finalizer: ((info: FinalizeInfo) => Promise<void>) | null = null;
-  function registerFinalizer(fn: (info: FinalizeInfo) => Promise<void>) { finalizer = fn; evaluationAdapter = true; }
-
-  /** M4 signals that the last ASR segments are published; finalization may proceed before the 5 s cap. */
-  async function markCaptureComplete(id: string) {
-    await db.debateSession.updateMany({ where: { id, state: { in: ['ACTIVE', 'FINISHING'] } }, data: { captureComplete: true } });
-  }
 
   /** Idempotent. Revokes publication first, then removes every human and deletes the media room. */
   async function closeMedia(id: string) {
@@ -214,47 +143,10 @@ export function sessionRuntime(db: PrismaClient, service: PrismaRoomLifecycleSer
     const row = await db.sessionParticipant.findUnique({ where: { sessionId_userId: { sessionId, userId } }, include: { session: true } });
     if (!row || row.session.state !== 'ACTIVE') return;
     if (!row.disconnectDeadline) {
-      await db.sessionParticipant.updateMany({ where: { id: row.id, disconnectDeadline: null }, data: { disconnectDeadline: new Date(now.getTime() + DISCONNECT_GRACE_MS) } });
+      await db.sessionParticipant.updateMany({ where: { id: row.id, disconnectDeadline: null, audioConnected: false }, data: { disconnectDeadline: new Date(now.getTime() + DISCONNECT_GRACE_MS) } });
     }
     const observed = await db.sessionParticipant.findUniqueOrThrow({ where: { id: row.id } });
     if (observed.disconnectDeadline && observed.disconnectDeadline <= now) await service.endSession(sessionId, 'DISCONNECT', now);
-  }
-
-  /** Runs every tick for FINISHING sessions; safe to repeat. Produces at most one successful M4 trigger. */
-  async function finalize(id: string, now: Date) {
-    const session = await db.debateSession.findUnique({ where: { id }, include: { participants: true } });
-    if (!session || session.state !== 'FINISHING') return;
-    const drained = session.captureComplete || !session.endedAt || now.getTime() >= session.endedAt.getTime() + CAPTURE_DRAIN_MS;
-    if (!drained) return; // still inside the bounded ASR drain; the next tick re-checks
-    transcripts.delete(id); // freeze: nothing more is relayed and the memory buffer is discarded
-    if (finalizer) {
-      const alreadyTriggered = session.finalizationTriggeredAt !== null;
-      const priorAttempts = session.finalizationAttempts; // snapshot: later reads may already include our claim
-      let accepted = alreadyTriggered;
-      if (!alreadyTriggered && priorAttempts < MAX_FINALIZE_ATTEMPTS) {
-        const claim = await db.debateSession.updateMany({
-          where: { id, state: 'FINISHING', finalizationTriggeredAt: null },
-          data: { finalizationTriggeredAt: now, finalizationAttempts: { increment: 1 } },
-        });
-        if (claim.count !== 1) return; // another worker owns the trigger
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        try {
-          await Promise.race([
-            finalizer({ sessionId: id, endReason: session.endReason?.toLowerCase() ?? null, endedAt: session.endedAt, participants: session.participants.map(p => ({ participantId: p.userId, slot: p.slot })) }),
-            new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('finalizer timeout')), FINALIZE_HOOK_TIMEOUT_MS); }),
-          ]);
-          accepted = true;
-        } catch {
-          await db.debateSession.updateMany({ where: { id, finalizationTriggeredAt: now }, data: { finalizationTriggeredAt: null } });
-          if (priorAttempts + 1 < MAX_FINALIZE_ATTEMPTS) return; // retry on the next tick
-        } finally { clearTimeout(timer); }
-      }
-      // Never accepted after all attempts: end anyway, and never imply a score exists.
-      if (!accepted) await db.debateSession.updateMany({ where: { id, evaluationStatus: 'PENDING' }, data: { evaluationStatus: 'FAILED' } });
-    } else if (!evaluationAdapter) {
-      await db.debateSession.updateMany({ where: { id, evaluationStatus: 'PENDING' }, data: { evaluationStatus: 'UNAVAILABLE' } });
-    }
-    await service.completeFinalization(id); // FINISHING -> ENDED, independent of LLM completion
   }
 
   // LiveKit webhooks: verified signature (JWT + body hash), deduplicated by event id, and only ever a
@@ -433,8 +325,6 @@ export function sessionRuntime(db: PrismaClient, service: PrismaRoomLifecycleSer
     try {
       const now = new Date();
       if (++ticks % 60 === 0) await db.mediaWebhookEvent.deleteMany({ where: { receivedAt: { lt: new Date(now.getTime() - 86_400_000) } } }).catch(() => {});
-      const sessions = await db.debateSession.findMany({ where: { OR: [{ state: { in: ['WAITING', 'ACTIVE', 'FINISHING'] } }, { state: { in: ['ENDED', 'CANCELLED'] }, mediaClosed: false }] }, include: { room: true, participants: true } });
-      for (const session of sessions) {
       await store.reconcile(recoveryCutoff);
       recoveryCutoff = undefined;
       const sessions = await db.debateSession.findMany({ where: { OR: [{ state: { in: ['WAITING', 'ACTIVE', 'FINISHING'] } }, { state: { in: ['ENDED', 'CANCELLED'] }, OR: [{ mediaClosed: false }, { evaluationStatus: 'PENDING' }] }] }, include: { room: true, participants: { orderBy: { slot: 'asc' } } } });
@@ -447,7 +337,10 @@ export function sessionRuntime(db: PrismaClient, service: PrismaRoomLifecycleSer
             startCapture(session.id, session.participants.map(p => p.userId), current.startedAt, current.endsAt, true);
           }
           if (current.state === 'WAITING' || current.state === 'ACTIVE') {
-            const connected = await media.listParticipants(roomName(session.id)).catch(error => { ignoreNotFound(error); return []; });
+            const connected = await media.listParticipants(roomName(session.id)).catch(error => {
+              if (error?.code === 'not_found' || error?.status === 404) return [];
+              throw error;
+            });
             const membership = await db.sessionParticipant.findMany({ where: { sessionId: session.id }, select: { userId: true } });
             for (const peer of connected) {
               if (!membership.some(p => p.userId === peer.identity) && !(current.state === 'ACTIVE' && peer.identity === `asr_${session.id}`)) {
@@ -464,8 +357,6 @@ export function sessionRuntime(db: PrismaClient, service: PrismaRoomLifecycleSer
           }
           current = await db.debateSession.findUniqueOrThrow({ where: { id: session.id } });
           if (['FINISHING', 'ENDED', 'CANCELLED'].includes(current.state)) {
-            await closeMedia(session.id);
-            await finalize(session.id, now);
             const ids = session.participants.map(p => p.userId);
             const members: Members | null = ids.length === 2 ? [ids[0], ids[1]] : null;
             const capture = await finishCapture(session.id, current.state === 'FINISHING' ? current.endedAt : null, current.topicSnapshot, members);
@@ -475,9 +366,7 @@ export function sessionRuntime(db: PrismaClient, service: PrismaRoomLifecycleSer
               capture.input = null;
               await claimed;
             }
-            await media.deleteRoom(roomName(session.id)).catch(error => {
-              if (error?.code !== 'not_found' && error?.status !== 404) throw error;
-            });
+            await closeMedia(session.id); // only after the capture has been drained
             await service.completeFinalization(session.id);
             // Keep closing a room recreated by an already-issued token until its grant expires.
             if (!current.mediaGrantExpiresAt || current.mediaGrantExpiresAt <= now) await db.debateSession.update({ where: { id: session.id }, data: { mediaClosed: true } });
@@ -488,8 +377,6 @@ export function sessionRuntime(db: PrismaClient, service: PrismaRoomLifecycleSer
           });
         } catch {
           // A failed media dependency cannot leave an active discussion running indefinitely.
-          await service.endSession(session.id, 'SERVICE_FAILURE', now).catch(() => {});
-          await finalize(session.id, now).catch(() => {});
           await finishCapture(session.id, null, session.topicSnapshot, null);
           await service.endSession(session.id, 'SERVICE_FAILURE', now);
           if (session.state === 'FINISHING') await service.completeFinalization(session.id);
@@ -517,10 +404,6 @@ export function sessionRuntime(db: PrismaClient, service: PrismaRoomLifecycleSer
           if (socket.readyState !== WebSocket.OPEN) return;
           if ([...clients.values()].filter(c => c.user === user).length >= 4) throw new AppError(429, 'RATE_LIMITED');
           clients.set(socket, { user, session, authorization: input.authorization, alive: true });
-          const { session: state } = await member(session, user);
-          await broadcast(session, 'session.state', await service.readRoom(state.roomId, user, new Date()));
-          // Reconnect/late join: replay the live buffer to this socket only; clients dedupe by segment revision.
-          for (const segment of transcripts.get(session)?.values() ?? []) await broadcast(session, 'transcript.revision', segment, socket);
           clearTimeout(timeout);
           await broadcastState(session, state.roomId, user);
         } catch { socket.close(1008); }
@@ -540,15 +423,13 @@ export function sessionRuntime(db: PrismaClient, service: PrismaRoomLifecycleSer
     closeEvents = () => {
       closeEvents = undefined;
       clearInterval(timer);
-      clearInterval(heartbeat);https://github.com/AYOU000/room-/pull/20/conflict?name=backend%252Fsrc%252Fsession-runtime.ts&ancestor_oid=aa7c1e41e65fca60ea5f693a31033b9ddc8bb52f&base_oid=be9a1557af0bd4996eb3d2726e20aada50116f6c&head_oid=6eee6221eb271cd9bd3ef3321458dfe40d798c98
+      clearInterval(heartbeat);
       for (const socket of wss.clients) socket.terminate();
       wss.close();
     };
     server.on('close', shutdown);
     void tick().catch(() => console.error('Session recovery failed'));
   }
-  return { routes, attach, asrTracks, asrAccess, asrToken: async (id: string) => (await asrAccess(id)).token, tick,
-    publishTranscript, setEvaluationStatus, registerEvaluationAdapter: () => { evaluationAdapter = true; },
-    registerFinalizer, markCaptureComplete, closeMedia, finalize, applyPresence, handleWebhook, webhookRoute };
-  return { routes, attach, asrTracks, asrAccess, asrToken, tick, onSessionState, shutdown };
+  return { routes, attach, asrTracks, asrAccess, asrToken, tick, onSessionState, shutdown,
+    closeMedia, applyPresence, handleWebhook, webhookRoute };
 }
