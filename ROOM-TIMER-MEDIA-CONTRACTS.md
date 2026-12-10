@@ -331,3 +331,25 @@ M4's trusted backend adapter calls `runtime.asrAccess(sessionId)` while the sess
 **Two-network demonstration.** Sign in as two synthetic accounts on separate networks through the HTTPS deployment. Join the same invitation, ready both accounts and connect both microphones. Start as creator. Speak or play distinct test tones in both directions; mute each sender in turn and verify only its sound stops at the receiver. In the ASR adapter compare the two received microphone SIDs and account IDs against the active roster, including after a microphone reconnect. Verify the media service rejects camera and screen publication with a human session grant. Change one browser's wall clock and reload; compare both displays with the same persisted end instant. Finish twice and verify the same terminal session. Record browser versions, networks and observed results. The unit fixture supplies synthetic M4 publications; live media acceptance requires the SFU and adapter.
 
 **Local evidence, 29 November 2026.** Codex exercised two Chromium 158 processes against the HTTP and WebSocket routes and PostgreSQL 16.16, using synthetic authenticated accounts and simulated media presence. The server persisted a 120-second duration. The guest display differed by zero seconds at whole-second resolution after a 24-hour browser-clock shift and after reload. Guest start returned 403, nonmember media grant returned 404, and a nonmember event subscription closed with code 1008. Repeated finish returned 200. The human grant contained only the microphone publish source. The M4 tests verified the signed subscribe-only grant and filtered synthetic service-reported tracks by owner, type and source. A separate real LiveKit 1.9.6 startup stopped at OS network-interface discovery. Cross-network audio, media-server rejection of camera/screen tracks, and live ASR receipt remain unverified.
+
+
+## 13. Interruption, shutdown, finalization and webhooks (M2-W5)
+
+**Grace.** A human missing from LiveKit gets `disconnectDeadline = now + 60 s` (proposed default). The debate timer never pauses. Presence returning (poll or webhook) clears the deadline. An expired deadline ends the session with `end_reason = disconnect`; a late return cannot resurrect it and is removed from media again.
+
+**Finish.** `POST /api/sessions/:id/finish` is idempotent (a second call returns the same terminal snapshot). On a 200 the API immediately revokes publication, removes every participant and deletes the media room; the 1 s reconciliation loop repeats this until the issued grant expires (`mediaClosed`), so a connection re-created with a pre-end token is removed again.
+
+**Capture drain.** After the session leaves ACTIVE it stays `finishing` for at most 5 s (`CAPTURE_DRAIN_MS`) or until M4 calls `markCaptureComplete(sessionId)`. During this window `publishTranscript` still accepts final segments. Then the transcript relay buffer is discarded.
+
+**M4 finalization (PROPOSED, confirm with Member 4).** `runtime.registerFinalizer(async ({ sessionId, endReason, endedAt, participants }) => {...})`.
+- Claimed in the database (`finalizationTriggeredAt`, conditional update), so concurrent ticks or processes produce one call.
+- Must return when M4 has *accepted* the job (5 s timeout); never wait for LLM scoring. The debate moves `finishing -> ended` regardless.
+- Must be idempotent per `sessionId`: a throw/timeout is retried on later ticks up to 3 attempts, and a timed-out call may have executed.
+- After 3 failed attempts the debate still ends and `evaluation_status = failed`. With no adapter registered, `evaluation_status = unavailable`.
+- M4 reports progress with `setEvaluationStatus(sessionId, 'PROCESSING' | 'COMPLETED' | 'FAILED')`.
+
+**Webhooks.** `POST /api/webhooks/livekit` (`application/webhook+json`). Authenticity = LiveKit-signed JWT plus body SHA-256; unauthenticated calls return 401 and record nothing. Deduplicated by event id (table `media_webhook_events`, pruned after 24 h); a processing failure deletes the id so LiveKit's retry is re-processed. Handled: `participant_joined/left` (presence, ignored when older than the latest direct observation), `track_published` (removes non-microphone publishers, any publisher outside an ACTIVE debate, and nonmember joiners). The ASR identity and unknown rooms are ignored. Webhooks are hints only: the poll loop stays authoritative.
+
+**Deploy.** Run migration `20261210120000_finalization_webhooks`. The runtime LiveKit config needs the `webhook:` block (see `configure-local.py` and `infra/livekit/livekit.production.example.yaml`); the existing `backend` service is already on the `media` network LiveKit uses.
+
+**Tested with in-memory fakes only** (`backend/scripts/session-recovery.test.ts`). Real LiveKit, Postgres row locking and a real second browser have not been exercised.

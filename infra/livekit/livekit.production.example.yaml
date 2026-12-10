@@ -15,3 +15,7 @@ turn:
   cert_file: /certs/turn.crt          # mount read-only; never commit
   key_file: /certs/turn.key
 # keys: supplied in the ignored runtime file, not in Git.
+webhook:                              # LiveKit -> API events (presence hints, track policing)
+  api_key: REPLACE_WITH_LIVEKIT_API_KEY
+  urls:
+    - http://backend:4000/api/webhooks/livekit   # internal media network only; never expose publicly unsigned
