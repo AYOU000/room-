@@ -27,11 +27,6 @@ export const transcriptRevisionSchema = z.strictObject({
 }).refine(segment => segment.end_ms >= segment.start_ms, 'end_ms must not precede start_ms');
 export type TranscriptRevision = z.infer<typeof transcriptRevisionSchema>;
 
-const envelope = { event_id: uuidSchema, session_id: uuidSchema, sequence: z.number().int().positive(), server_time: z.iso.datetime() };
-export const stateEventSchema = z.strictObject({ ...envelope, type: z.literal('session.state'), payload: roomSnapshotSchema })
-  .refine(event => event.session_id === event.payload.session.id, 'Event session must match payload');
-export const transcriptEventSchema = z.strictObject({ ...envelope, type: z.literal('transcript.revision'), payload: transcriptRevisionSchema });
-export const sessionEventSchema = z.union([stateEventSchema, transcriptEventSchema]);
 const eventEnvelope = {
   event_id: uuidSchema, session_id: uuidSchema,
   sequence: z.number().int().positive(), server_time: z.iso.datetime(),
