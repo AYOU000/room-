@@ -41,6 +41,13 @@ export function createApp(options: {
   app.set("trust proxy", config.trustedProxies);
   app.use(requestContext(options.audit ?? ((record) => console.info(JSON.stringify(record)))));
   app.use(securityHeaders(config));
+  // LiveKit server -> API webhook. Mounted before origin/rate-limit/JSON middleware: it has no Origin, arrives
+  // from one shared IP and uses application/webhook+json. Authenticity = signed JWT + body hash (session-runtime).
+  app.post("/api/webhooks/livekit", express.raw({ type: "application/webhook+json", limit: "64kb" }), (req, res, next) => {
+    const runtime = app.locals.sessionRuntime;
+    if (!runtime) { next(new AppError(503, "SERVICE_UNAVAILABLE")); return; }
+    Promise.resolve(runtime.webhookRoute(req, res, next)).catch(next);
+  });
   app.use(validateOrigin(config.allowedOrigins));
   app.use(cors({
     origin: (origin, done) => done(null, !!origin && config.allowedOrigins.includes(origin)),

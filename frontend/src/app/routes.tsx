@@ -5,6 +5,7 @@ import type { RouteObject } from "react-router";
 import { AppShell } from "../components/AppShell";
 import { ErrorBoundary } from "../components/ErrorBoundary";
 import { DebateRoomPage } from "../pages/DebateRoomPage";
+import { DebateRoomPreviewPage } from "../pages/DebateRoomPreviewPage";
 import { DashboardPage } from "../pages/DashboardPage";
 import { HistoryPage } from "../pages/HistoryPage";
 import { HomePage } from "../pages/HomePage";
@@ -19,6 +20,12 @@ export const routes: RouteObject[] = [
   {
     element: <AppShell />,
     children: [
+      { index: true, element: <HomePage /> },
+      { path: "lobby", element: <LobbyPage /> },
+      { path: "dashboard", element: <DashboardPage /> },
+      { path: "room/preview", element: <DebateRoomPreviewPage /> },
+      { path: "room/:roomId", element: <DebateRoomPage /> },
+      { path: "*", element: <NotFoundPage /> },
       { index: true, element: guard(<HomePage />) },
       { path: "login", element: guard(<LoginPage />) },
       { path: "account", element: guard(<LoginPage />) },

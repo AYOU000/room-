@@ -14,7 +14,7 @@ password, app_password, api_key, api_secret = secrets.token_hex(24), secrets.tok
 content = (root / '.env.example').read_text().replace('replace-with-generated-password', password).replace('replace-with-generated-app-password', app_password).replace('replace-with-generated-api-key', api_key).replace('replace-with-generated-secret', api_secret)
 content += f'\nLOCAL_UID={getattr(os, "getuid", lambda: 1000)()}\nLOCAL_GID={getattr(os, "getgid", lambda: 1000)()}\n'
 # O_EXCL protects against concurrent writes. Credential values never go to stdout.
-for path, text in [(env_path, content), (config_path, f'port: 7880\nlog_level: warn\nrtc:\n  tcp_port: 7881\n  udp_port: 7882\n  use_external_ip: false\nkeys:\n  {api_key}: {api_secret}\n')]:
+for path, text in [(env_path, content), (config_path, f'port: 7880\nlog_level: warn\nrtc:\n  tcp_port: 7881\n  udp_port: 7882\n  use_external_ip: false\nkeys:\n  {api_key}: {api_secret}\nwebhook:\n  api_key: {api_key}\n  urls:\n    - http://backend:4000/api/webhooks/livekit\n')]:
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, 'w') as handle:
         handle.write(text)

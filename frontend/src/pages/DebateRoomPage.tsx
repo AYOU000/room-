@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { useParams } from "react-router";
+import { useEffect, useRef, useState } from "react";
+import { Link, useParams, useSearchParams } from "react-router";
 import { Kicker } from "../components/Kicker";
 import { StatusDot } from "../components/StatusDot";
 import { DebateEnded } from "../features/debate-room/DebateEnded";
@@ -7,118 +7,140 @@ import { DebateTimer } from "../features/debate-room/DebateTimer";
 import { EndDebateDialog } from "../features/debate-room/EndDebateDialog";
 import { MicControls } from "../features/debate-room/MicControls";
 import { RoomBanner } from "../features/debate-room/RoomBanner";
-import {
-  sampleDevices,
-  sampleDurationMinutes,
-  sampleParticipants,
-  sampleTopic,
-  useSampleTranscript,
-} from "../features/debate-room/sampleSession";
-import { ScenarioSwitcher } from "../features/debate-room/ScenarioSwitcher";
 import { SpeakerCard } from "../features/debate-room/SpeakerCard";
 import { TranscriptPanel } from "../features/debate-room/TranscriptPanel";
-import type { EndReason, RoomParticipant, RoomScenario } from "../features/debate-room/types";
-import { formatClock, useCountdown } from "../features/debate-room/useCountdown";
+import type { RoomParticipant, TranscriptSegment } from "../features/debate-room/types";
+import { useServerCountdown } from "../features/debate-room/useServerCountdown";
+import { startAudioStats, summarize, type AudioSample } from "../lib/audio-stats";
+import { useAuthSession, type AuthSession } from "../lib/auth-session";
+import { roomRequest, type RoomSnapshot } from "../lib/room-api";
+import { subscribeSession } from "../lib/session-events";
+import { applyRevision } from "../lib/transcript";
+import { useDiscussionAudio } from "../lib/useDiscussionAudio";
 
-const TOTAL_MS = sampleDurationMinutes * 60_000;
-const GRACE_MS = 60_000;
+const evaluationText: Record<string, string> = {
+  pending: "Evaluation pending.",
+  processing: "Evaluating the debate…",
+  completed: "Evaluation ready.",
+  failed: "Evaluation failed. No score is shown.",
+  unavailable: "Evaluation unavailable for this debate.",
+};
 
 export function DebateRoomPage() {
-  const { sessionId = "sample" } = useParams();
-  const [scenario, setScenario] = useState<RoomScenario>("live");
-  const [endsAt, setEndsAt] = useState(() => Date.now() + TOTAL_MS);
-  const [graceEndsAt, setGraceEndsAt] = useState<number | null>(null);
-  const [endReason, setEndReason] = useState<EndReason | null>(null);
-  const [muted, setMuted] = useState(false);
-  const [deviceId, setDeviceId] = useState(sampleDevices[0]!.id);
+  const auth = useAuthSession();
+  const { roomId = "" } = useParams();
+  if (!auth) return <p role="status" className="pt-10">Sign in to join this debate.</p>;
+  return <LiveRoom key={auth.userId + roomId} auth={auth} roomId={roomId} />;
+}
+
+function LiveRoom({ auth, roomId }: { auth: AuthSession; roomId: string }) {
+  const [room, setRoom] = useState<RoomSnapshot | null>(null);
+  const [segments, setSegments] = useState<TranscriptSegment[]>([]);
+  const [error, setError] = useState("");
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [ending, setEnding] = useState(false);
+  const newest = useRef(-Infinity);
+  const apply = (snapshot: RoomSnapshot) => {
+    const stamp = Date.parse(snapshot.session.serverTime);
+    if (stamp < newest.current) return; // never let a late response roll state back
+    if (Number.isFinite(stamp)) newest.current = stamp;
+    setRoom(snapshot);
+  };
 
-  const ended = scenario === "ended" ? "user_end" : endReason;
-  const remainingMs = useCountdown(ended ? null : endsAt);
-  const graceMs = useCountdown(ended ? null : graceEndsAt);
-  const transcript = useSampleTranscript(!ended && scenario !== "you-reconnecting");
-
-  // Timer expiry and disconnect grace both end the session (FR-11, FR-12).
+  // HTTP reconciliation on load, after reload and while the event socket is down.
   useEffect(() => {
-    if (ended) return;
-    if (remainingMs === 0) setEndReason("timer");
-    else if (graceEndsAt !== null && graceMs === 0) setEndReason("disconnect");
-  }, [ended, remainingMs, graceEndsAt, graceMs]);
-
-  // FR-17: drop transcript UI state as soon as the session ends.
-  const { clear } = transcript;
-  useEffect(() => {
-    if (ended) {
-      clear();
-      setConfirmOpen(false);
-    }
-  }, [ended, clear]);
-
-  function changeScenario(next: RoomScenario) {
-    setScenario(next);
-    setGraceEndsAt(next === "opponent-disconnected" ? Date.now() + GRACE_MS : null);
-    if (next !== "ended") {
-      setEndReason(null);
-      if (remainingMs === 0) setEndsAt(Date.now() + TOTAL_MS);
-    }
-  }
-
-  const micBlocked = scenario === "mic-blocked";
-  const participants: RoomParticipant[] = sampleParticipants.map((participant) => {
-    const connection =
-      participant.isYou && scenario === "you-reconnecting"
-        ? "reconnecting"
-        : !participant.isYou && scenario === "opponent-disconnected"
-          ? "disconnected"
-          : "connected";
-    return {
-      ...participant,
-      connection,
-      micMuted: participant.isYou ? muted || micBlocked : participant.micMuted,
-      speaking: transcript.speakerId === participant.id && connection === "connected",
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    let stopped = false;
+    const refresh = async () => {
+      try { apply(await roomRequest<RoomSnapshot>(auth.accessToken, `/rooms/${encodeURIComponent(roomId)}`, "GET", undefined, controller.signal)); setError(""); }
+      catch (e) { if (!stopped) setError(e instanceof Error ? e.message : "Connection lost. Retrying…"); }
+      if (!stopped) timer = setTimeout(refresh, 5000);
     };
-  });
-  const [you, opponent] = participants as [RoomParticipant, RoomParticipant];
+    void refresh();
+    return () => { stopped = true; controller.abort(); clearTimeout(timer); };
+  }, [roomId, auth.accessToken]);
 
-  if (ended) {
+  const sessionId = room?.session.id;
+  useEffect(() => {
+    if (!sessionId) return;
+    return subscribeSession(sessionId, auth.accessToken, snapshot => { if (snapshot.room.id === roomId) apply(snapshot); },
+      revision => setSegments(current => applyRevision(current, revision)));
+  }, [sessionId, roomId, auth.accessToken]);
+
+  const state = room?.session.state;
+  const active = state === "active";
+  const opponentInfo = room?.participants.find(p => p.participantId !== auth.userId);
+  const audio = useDiscussionAudio({ token: auth.accessToken, sessionId: sessionId ?? "", active, opponentId: opponentInfo?.participantId, autoReconnect: true });
+
+  // Join audio automatically once the session is active; a blocked mic or failure waits for the user.
+  const autoStarted = useRef(false);
+  useEffect(() => {
+    if (active && !autoStarted.current) { autoStarted.current = true; audio.start(); }
+    if (!active && audio.enabled) audio.stop();
+  }, [active]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Transcripts are ephemeral: drop them as soon as the session leaves ACTIVE (FR-17).
+  useEffect(() => { if (state && state !== "active") { setSegments([]); setConfirmOpen(false); } }, [state]);
+
+  const remainingMs = useServerCountdown(room?.session.endsAt, room?.session.serverTime);
+
+  if (!room) return <p role="status" className="pt-10">{error || "Loading debate…"}</p>;
+  const topic = room.room.title;
+  if (state === "cancelled") return <RoomMessage title="This debate was cancelled." />;
+  if (state === "waiting") return <RoomMessage title="The debate hasn't started yet." link={`/lobby?room=${room.room.id}`} linkText="Back to the lobby" />;
+  if (state === "finishing" || state === "ended") {
     return (
       <div className="grid gap-4 pt-8">
+        <DebateEnded reason={room.session.endReason ?? "user_end"} topic={topic} />
+        <p role="status" className="text-center text-sm text-muted">{state === "finishing" ? "Closing the session…" : evaluationText[room.session.evaluationStatus] ?? ""}</p>
         <ScenarioSwitcher value={scenario} onChange={changeScenario} />
         <DebateEnded reason={ended} topic={sampleTopic} sessionId={sessionId} />
       </div>
     );
   }
 
+  const opponentOffline = opponentInfo?.connection === "disconnected";
+  const youReconnecting = audio.status === "reconnecting";
+  const participants: RoomParticipant[] = [
+    { id: auth.userId, name: "You", isYou: true, connection: youReconnecting ? "reconnecting" : audio.status === "connected" ? "connected" : "disconnected",
+      micMuted: audio.muted || audio.blocked, speaking: audio.speaking.includes(auth.userId) },
+    { id: opponentInfo?.participantId ?? "opponent", name: "Opponent", isYou: false, connection: opponentOffline ? "disconnected" : "connected",
+      micMuted: audio.opponentMuted, speaking: !!opponentInfo && audio.speaking.includes(opponentInfo.participantId) },
+  ];
+  const [you, opponent] = participants as [RoomParticipant, RoomParticipant];
+
+  async function finish() {
+    setEnding(true);
+    try { apply(await roomRequest<RoomSnapshot>(auth.accessToken, `/sessions/${room!.session.id}/finish`, "POST", {})); }
+    catch (e) { setError(e instanceof Error ? e.message : "Could not end the debate."); }
+    finally { setEnding(false); setConfirmOpen(false); }
+  }
+
   return (
     <div className="grid gap-4 pt-8 pb-14 sm:pt-10 sm:pb-20">
-      <ScenarioSwitcher value={scenario} onChange={changeScenario} />
-
       <header className="flex flex-col gap-6 rounded-[10px] border border-[#e3e1d9] bg-card p-5 sm:flex-row sm:items-end sm:justify-between sm:p-7.5">
         <div className="min-w-0">
           <Kicker className="gap-2 text-[9px]">
-            <StatusDot tone={scenario === "you-reconnecting" ? "checking" : "live"} />
-            {scenario === "you-reconnecting" ? "RECONNECTING" : "LIVE DEBATE"}
-            <span aria-hidden="true">·</span>
-            <span>ROOM / {sessionId.toUpperCase()}</span>
+            <StatusDot tone={youReconnecting ? "checking" : "live"} />
+            {youReconnecting ? "RECONNECTING" : "LIVE DEBATE"}
           </Kicker>
-          <h1 className="mt-3 font-display text-[clamp(22px,3vw,32px)] leading-tight font-bold tracking-[-1px] wrap-break-word">
-            {sampleTopic}
-          </h1>
-          <p className="mt-2 text-[11px] text-muted">
-            {sampleDurationMinutes} min · Audio only · Both microphones open
-          </p>
+          <h1 className="mt-3 font-display text-[clamp(22px,3vw,32px)] leading-tight font-bold tracking-[-1px] wrap-break-word">{topic}</h1>
+          <p className="mt-2 text-[11px] text-muted">{room.room.durationSeconds / 60} min · Audio only · Both microphones open</p>
         </div>
-        <DebateTimer remainingMs={remainingMs} totalMs={TOTAL_MS} />
+        {remainingMs === null ? <p role="timer">Synchronizing…</p> : <DebateTimer remainingMs={remainingMs} totalMs={room.room.durationSeconds * 1000} />}
       </header>
 
-      {scenario === "opponent-disconnected" && (
-        <RoomBanner tone="caution" title={`${opponent.name} lost connection.`}>
-          The timer keeps running. If they're not back in {formatClock(graceMs)}, the debate ends as interrupted.
+      {error && <RoomBanner tone="caution" title="Connection problem.">{error}</RoomBanner>}
+      {audio.error && !audio.blocked && <RoomBanner tone="caution" title="Audio problem.">{audio.error}</RoomBanner>}
+      {opponentOffline && (
+        <RoomBanner tone="caution" title="Your opponent lost connection.">
+          The timer keeps running. If they're not back within 60 seconds, the debate ends as interrupted.
         </RoomBanner>
       )}
-      {scenario === "you-reconnecting" && (
+      {youReconnecting && (
         <RoomBanner tone="caution" title="Reconnecting…">
-          Your connection dropped. Room is trying to rejoin you; the timer keeps running and nothing you said is lost.
+          Your audio connection dropped. Room is rejoining you; the timer keeps running.
         </RoomBanner>
       )}
 
@@ -126,36 +148,57 @@ export function DebateRoomPage() {
         <div className="grid gap-4">
           <div className="grid grid-cols-2 gap-3">
             <SpeakerCard participant={you} />
-            <SpeakerCard
-              participant={opponent}
-              graceLabel={scenario === "opponent-disconnected" ? `${formatClock(graceMs)} left` : undefined}
-            />
+            <SpeakerCard participant={opponent} graceLabel={opponentOffline ? "up to 60s grace" : undefined} />
           </div>
           <MicControls
-            muted={muted}
-            blocked={micBlocked}
-            disabled={scenario === "you-reconnecting"}
-            devices={sampleDevices}
-            deviceId={deviceId}
-            onToggleMute={() => setMuted((value) => !value)}
-            onDeviceChange={setDeviceId}
-            onRetryPermission={() => changeScenario("live")}
+            muted={audio.muted}
+            blocked={audio.blocked}
+            disabled={audio.status !== "connected"}
+            devices={audio.devices.filter(d => d.deviceId !== "default").map(d => ({ id: d.deviceId, label: d.label || "Microphone" }))}
+            deviceId={audio.device}
+            onToggleMute={() => void audio.toggleMute()}
+            onDeviceChange={audio.setDevice}
+            onRetryPermission={audio.start}
             onEnd={() => setConfirmOpen(true)}
           />
+          {audio.status === "connected" && <button type="button" className="text-left text-xs underline" onClick={audio.startPlayback}>Can't hear your opponent? Enable playback</button>}
+          <div ref={audio.audio} />
+          <StatsProbe room={audio.room} />
         </div>
-
-        <TranscriptPanel
-          segments={transcript.segments}
-          participants={participants}
-          degraded={scenario === "transcription-degraded"}
-        />
+        <TranscriptPanel segments={segments} participants={participants} degraded={false} />
       </div>
 
-      <EndDebateDialog
-        open={confirmOpen}
-        onCancel={() => setConfirmOpen(false)}
-        onConfirm={() => setEndReason("user_end")}
-      />
+      <EndDebateDialog open={confirmOpen && !ending} onCancel={() => setConfirmOpen(false)} onConfirm={() => void finish()} />
     </div>
+  );
+}
+
+function RoomMessage({ title, link = "/dashboard", linkText = "Back to dashboard" }: { title: string; link?: string; linkText?: string }) {
+  return <section className="py-16 text-center"><h1 className="font-display text-3xl font-bold">{title}</h1><Link className="mt-4 inline-block underline" to={link}>{linkText}</Link></section>;
+}
+
+/** Opt-in latency measurement for network tests: open the room with ?stats=1. */
+function StatsProbe({ room }: { room: ReturnType<typeof useDiscussionAudio>["room"] }) {
+  const [params] = useSearchParams();
+  const enabled = params.get("stats") === "1";
+  const [samples, setSamples] = useState<AudioSample[]>([]);
+  useEffect(() => {
+    if (!enabled || !room) return;
+    return startAudioStats(room, s => setSamples(current => [...current.slice(-1799), s]));
+  }, [enabled, room]);
+  if (!enabled) return null;
+  const summary = summarize(samples);
+  const download = () => {
+    const blob = new Blob([JSON.stringify({ userAgent: navigator.userAgent, summary, samples }, null, 2)], { type: "application/json" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob); a.download = `room-audio-stats-${Date.now()}.json`; a.click(); URL.revokeObjectURL(a.href);
+  };
+  const ms = (v: number | null) => (v === null ? "–" : `${Math.round(v)} ms`);
+  return (
+    <section aria-label="Audio statistics" className="rounded border p-3 text-xs">
+      <p>Samples {summary.samples} · one-way p50 {ms(summary.oneWayP50)} · p95 {ms(summary.oneWayP95)} · RTT p95 {ms(summary.rttP95)} · max loss {summary.lossMaxPct === null ? "–" : summary.lossMaxPct.toFixed(2) + "%"} · ICE {summary.candidateTypes.join(", ") || "–"}</p>
+      <p className="text-muted">{summary.method}</p>
+      <button type="button" className="underline" onClick={download}>Download samples (JSON)</button>
+    </section>
   );
 }

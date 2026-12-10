@@ -117,6 +117,10 @@ model DebateSession {
   eventSequence       Int               @default(0)
   mediaClosed         Boolean           @default(false)
   mediaGrantExpiresAt DateTime?
+  captureComplete    Boolean           @default(false)
+  finalizationTriggeredAt DateTime?
+  finalizationAttempts    Int       @default(0)
+  createdAt          DateTime          @default(now())
   captureComplete     Boolean           @default(false)
   createdAt           DateTime          @default(now())
 
@@ -126,6 +130,15 @@ model DebateSession {
 
   @@index([state, endsAt])
   @@map("debate_sessions")
+}
+
+/// LiveKit webhook deduplication: one row per delivered event id, pruned after 24h.
+model MediaWebhookEvent {
+  id         String   @id @db.VarChar(128)
+  receivedAt DateTime @default(now())
+
+  @@index([receivedAt])
+  @@map("media_webhook_events")
 }
 
 model SessionParticipant {
