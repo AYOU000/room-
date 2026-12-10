@@ -7,14 +7,15 @@ import { loadSecurityConfig, type SecurityConfig } from "./security-config.js";
 import { AppError, errorHandler, notFound } from "./security-errors.js";
 import { requestContext, securityHeaders, requireJson, validateOrigin } from "./security-http.js";
 import { createRateLimiter } from "./security-rate-limit.js";
-import { mediaTokenRequestSchema, validateBody } from "./security-validation.js";
+import { mediaTokenRequestSchema, uuidSchema, validateBody } from "./security-validation.js";
 import { PrismaClient } from "@prisma/client";
 import { createRoomRouter } from "./room-routes.js";
 import { PrismaRoomLifecycleService, type RoomLifecycleService } from "./room-lifecycle.js";
+import { AuthService, PrismaAuthStore } from "./auth-service.js";
+import { createAuthRouter } from "./auth-routes.js";
+import { createEvaluationHistoryRouter } from "./evaluation-history-routes.js";
 import type { RequestHandler } from "express";
 
-// Members 1 and 2 supply verified authentication, membership, consent and state.
-// Never return browser-selected identities from a production authorizer.
 export type AuthorizedMedia = { roomName: string; identity: string };
 export type MediaAuthorizer = (request: Request) => Promise<AuthorizedMedia>;
 export type AuditRecord = {
@@ -28,6 +29,7 @@ export function createApp(options: {
   config?: SecurityConfig;
   authorizeMedia?: MediaAuthorizer;
   roomService?: RoomLifecycleService;
+  authService?: AuthService;
   authenticateUser?: RequestHandler;
   consentVersion?: string;
   now?: () => Date;
@@ -36,7 +38,6 @@ export function createApp(options: {
   const config = options.config ?? loadSecurityConfig();
   const app = express();
   app.disable("x-powered-by");
-  // Only explicitly trusted proxy IPs may influence per-client limits.
   app.set("trust proxy", config.trustedProxies);
   app.use(requestContext(options.audit ?? ((record) => console.info(JSON.stringify(record)))));
   app.use(securityHeaders(config));
@@ -66,6 +67,17 @@ export function createApp(options: {
 
   const roomService = options.roomService ?? new PrismaRoomLifecycleService(defaultPrisma);
 
+  const localAuthService = options.authService ?? (
+    process.env.AUTH_JWT_SECRET && process.env.AUTH_JWT_SECRET.length >= 32
+      ? new AuthService(new PrismaAuthStore(defaultPrisma), {
+          jwtSecret: process.env.AUTH_JWT_SECRET,
+          issuer: process.env.AUTH_ISSUER,
+          audience: process.env.AUTH_AUDIENCE,
+          now: options.now,
+        })
+      : undefined
+  );
+
   app.post("/api/rooms/token", validateBody(mediaTokenRequestSchema), async (req, res) => {
     let media: AuthorizedMedia;
     if (options.authorizeMedia) {
@@ -77,6 +89,10 @@ export function createApp(options: {
       media = req.body;
     } else {
       throw new AppError(503, "MEDIA_AUTHORIZATION_UNAVAILABLE");
+    }
+    // This legacy token endpoint must never mint identities in a session room.
+    if (media.roomName.startsWith("room_") && uuidSchema.safeParse(media.roomName.slice(5)).success) {
+      throw new AppError(403, "FORBIDDEN");
     }
     if (!config.livekitApiKey || !config.livekitApiSecret) {
       throw new AppError(503, "SERVICE_UNAVAILABLE");
@@ -92,19 +108,41 @@ export function createApp(options: {
     });
     res.json({ ...media, token: await token.toJwt(), serverUrl: config.livekitPublicUrl });
   });
-  if (!options.roomService && !options.authenticateUser) {
-    const auth = sessionAuth();
+
+  let authenticateUser = options.authenticateUser;
+  if (!options.roomService && !authenticateUser) {
+    const auth = sessionAuth(process.env, localAuthService);
     const runtime = sessionRuntime(defaultPrisma, roomService as PrismaRoomLifecycleService, config);
     runtime.routes(app, auth.middleware);
     app.locals.sessionRuntime = runtime;
     app.locals.verifySession = auth.verify;
-    options.authenticateUser = auth.middleware;
+    authenticateUser = auth.middleware;
+  } else if (localAuthService && !authenticateUser) {
+    authenticateUser = sessionAuth(process.env, localAuthService).middleware;
   }
+
+  if (localAuthService && authenticateUser) {
+    app.use(createAuthRouter({
+      authService: localAuthService,
+      authenticate: authenticateUser,
+      allowedOrigins: config.allowedOrigins,
+      secureCookies: config.environment === "production",
+    }));
+  }
+
+  if (authenticateUser) {
+    app.use(createEvaluationHistoryRouter({
+      prisma: defaultPrisma,
+      authenticate: authenticateUser,
+    }));
+  }
+
   app.use(createRoomRouter({
     service: roomService,
-    authenticate: options.authenticateUser,
+    authenticate: authenticateUser,
     consentVersion: options.consentVersion,
     now: options.now,
+    onSessionState: app.locals.sessionRuntime?.onSessionState,
   }));
   app.use(notFound);
   app.use(errorHandler);

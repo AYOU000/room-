@@ -1,5 +1,9 @@
+﻿import { useEffect } from "react";
 import { Link, Outlet } from "react-router";
 import { ApiHealthProvider, apiStatusTone, useApiHealth, type ApiStatus } from "../lib/api-health";
+import { getCookie, refreshSessionRequest } from "../lib/auth-api";
+import { useAuthSession } from "../lib/auth-session";
+import { getInitials } from "../lib/auth-validation";
 import { StatusDot } from "./StatusDot";
 
 const statusLabel: Record<ApiStatus, string> = {
@@ -11,6 +15,7 @@ const statusLabel: Record<ApiStatus, string> = {
 
 function Topbar() {
   const { status } = useApiHealth();
+  const session = useAuthSession();
 
   return (
     <header className="flex h-17 items-center justify-between border-b border-line sm:h-20.5">
@@ -30,15 +35,47 @@ function Topbar() {
         {statusLabel[status]}
       </p>
 
-      <Link to="/dashboard" className="group flex items-center gap-1.5 text-[11px] font-bold sm:gap-3 sm:text-[13px]">
-        Dashboard
-        <span
-          aria-hidden="true"
-          className="grid size-6.25 place-items-center rounded-full border border-line transition group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:bg-accent sm:size-7.5"
-        >
-          ↗
-        </span>
-      </Link>
+      <div className="flex items-center gap-3 sm:gap-5">
+        {session ? (
+          <Link
+            to="/account"
+            className="inline-flex items-center gap-2 rounded-full border border-line bg-card py-1 pr-3 pl-1 text-[11px] font-bold text-ink transition-colors hover:border-olive-light hover:bg-surface sm:text-xs"
+          >
+            {session.avatarUrl ? (
+              <img
+                src={session.avatarUrl}
+                alt=""
+                className="size-6 rounded-full object-cover"
+              />
+            ) : (
+              <span
+                aria-hidden="true"
+                className="grid size-6 place-items-center rounded-full bg-ink text-[10px] font-bold text-accent"
+              >
+                {getInitials(session.displayName, session.email)}
+              </span>
+            )}
+            <span className="max-w-24 truncate">{session.displayName || "Account"}</span>
+          </Link>
+        ) : (
+          <Link
+            to="/login"
+            className="rounded-full border border-line bg-card px-3.5 py-1.5 text-[11px] font-bold text-ink transition-colors hover:border-olive-light hover:bg-surface sm:text-xs"
+          >
+            Sign in
+          </Link>
+        )}
+
+        <Link to="/dashboard" className="group flex items-center gap-1.5 text-[11px] font-bold sm:gap-3 sm:text-[13px]">
+          Dashboard
+          <span
+            aria-hidden="true"
+            className="grid size-6.25 place-items-center rounded-full border border-line transition group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:bg-accent sm:size-7.5"
+          >
+            ↗
+          </span>
+        </Link>
+      </div>
     </header>
   );
 }
@@ -58,6 +95,14 @@ function Footer() {
 }
 
 export function AppShell() {
+  const session = useAuthSession();
+
+  useEffect(() => {
+    if (session) return;
+    if (!getCookie("room_csrf_token")) return;
+    void refreshSessionRequest();
+  }, [session]);
+
   return (
     <ApiHealthProvider>
       <a

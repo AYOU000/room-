@@ -94,6 +94,8 @@ function LiveRoom({ auth, roomId }: { auth: AuthSession; roomId: string }) {
       <div className="grid gap-4 pt-8">
         <DebateEnded reason={room.session.endReason ?? "user_end"} topic={topic} />
         <p role="status" className="text-center text-sm text-muted">{state === "finishing" ? "Closing the session…" : evaluationText[room.session.evaluationStatus] ?? ""}</p>
+        <ScenarioSwitcher value={scenario} onChange={changeScenario} />
+        <DebateEnded reason={ended} topic={sampleTopic} sessionId={sessionId} />
       </div>
     );
   }

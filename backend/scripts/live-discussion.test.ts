@@ -9,7 +9,7 @@ describe('M4 session handoff', () => {
   const id = '54697904-eca1-41f5-956c-8a50a41fdba2';
   const participants = [{ userId: 'first', slot: 1 }, { userId: 'second', slot: 2 }];
   function fixture(state: string) {
-    const row = { id, state, roomId: id, participants };
+    const row = { id, state, roomId: id, endsAt: new Date(Date.now() + 120000), participants };
     const tx = {
       $queryRaw: vi.fn(), debateSession: {findUnique: async () => row, findUniqueOrThrow: async () => row, update: vi.fn()},
       sessionParticipant: {findMany: async () => participants},
@@ -23,7 +23,7 @@ describe('M4 session handoff', () => {
     const handoff = await runtime.asrAccess(id);
     const claims = await new TokenVerifier(config.livekitApiKey!, config.livekitApiSecret!).verify(handoff.token);
     expect(claims.sub).toBe('asr_' + id);
-    expect(claims.video).toMatchObject({room: 'room_' + id, roomJoin: true, canPublish: false, canPublishData: false, canSubscribe: true, roomAdmin: false, roomRecord: false});
+    expect(claims.video).toMatchObject({room: 'room_' + id, roomJoin: true, canPublish: false, canPublishData: false, canSubscribe: true, roomAdmin: false, roomRecord: false, hidden: true});
     expect(handoff.owners.map(p => p.participantId)).toEqual(['first', 'second']);
     await expect(fixture('ENDED').runtime.asrAccess(id)).rejects.toMatchObject({ code: 'STATE_CONFLICT' });
   });

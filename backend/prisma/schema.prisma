@@ -38,26 +38,63 @@ enum EvaluationStatus {
 }
 
 model User {
-  id        String   @id @default(uuid()) @db.Uuid
-  createdAt DateTime @default(now())
+  id              String   @id @default(uuid()) @db.Uuid
+  emailNormalized String?  @unique @db.VarChar(254)
+  displayName     String?  @db.VarChar(50)
+  avatarUrl       String?  @db.Text
+  passwordHash    String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @default(now()) @updatedAt
 
-  roomsCreated Room[] @relation("RoomCreator")
-  participants SessionParticipant[]
+  roomsCreated  Room[]               @relation("RoomCreator")
+  participants  SessionParticipant[]
+  refreshTokens RefreshToken[]
 
   @@map("users")
 }
 
+model RefreshToken {
+  id           String    @id @default(uuid()) @db.Uuid
+  userId       String    @db.Uuid
+  tokenHash    String    @unique @db.VarChar(64)
+  familyId     String    @db.Uuid
+  expiresAt    DateTime
+  usedAt       DateTime?
+  revokedAt    DateTime?
+  replacedById String?   @db.Uuid
+  createdAt    DateTime  @default(now())
+
+  user       User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  replacedBy RefreshToken?  @relation("RefreshTokenRotation", fields: [replacedById], references: [id], onDelete: SetNull)
+  replaces   RefreshToken[] @relation("RefreshTokenRotation")
+
+  @@index([userId])
+  @@index([familyId])
+  @@map("refresh_tokens")
+}
+
+model Topic {
+  id        String   @id @default(uuid()) @db.Uuid
+  title     String   @unique @db.VarChar(200)
+  summary   String?  @db.VarChar(1000)
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("topics")
+}
+
 model Room {
-  id             String     @id @default(uuid()) @db.Uuid
-  creatorId      String     @db.Uuid
-  title          String     @db.VarChar(200)
-  description    String?    @db.VarChar(2000)
-  inviteCodeHash String     @unique @db.VarChar(64)
+  id              String     @id @default(uuid()) @db.Uuid
+  creatorId       String     @db.Uuid
+  title           String     @db.VarChar(200)
+  description     String?    @db.VarChar(2000)
+  inviteCodeHash  String     @unique @db.VarChar(64)
   inviteExpiresAt DateTime
   durationSeconds Int
-  status         RoomStatus @default(WAITING)
-  createdAt      DateTime   @default(now())
-  updatedAt      DateTime   @updatedAt
+  status          RoomStatus @default(WAITING)
+  createdAt       DateTime   @default(now())
+  updatedAt       DateTime   @updatedAt
 
   creator User           @relation("RoomCreator", fields: [creatorId], references: [id], onDelete: Restrict)
   session DebateSession?
@@ -67,26 +104,29 @@ model Room {
 }
 
 model DebateSession {
-  id                 String            @id @default(uuid()) @db.Uuid
-  roomId             String            @unique @db.Uuid
-  topicSnapshot      String            @db.VarChar(200)
-  durationSeconds   Int
-  state              SessionState      @default(WAITING)
-  endReason          SessionEndReason?
-  startedAt          DateTime?
-  endsAt             DateTime?
-  endedAt            DateTime?
-  evaluationStatus   EvaluationStatus  @default(PENDING)
-  eventSequence      Int               @default(0)
-  mediaClosed        Boolean           @default(false)
+  id                  String            @id @default(uuid()) @db.Uuid
+  roomId              String            @unique @db.Uuid
+  topicSnapshot       String            @db.VarChar(200)
+  durationSeconds     Int
+  state               SessionState      @default(WAITING)
+  endReason           SessionEndReason?
+  startedAt           DateTime?
+  endsAt              DateTime?
+  endedAt             DateTime?
+  evaluationStatus    EvaluationStatus  @default(PENDING)
+  eventSequence       Int               @default(0)
+  mediaClosed         Boolean           @default(false)
   mediaGrantExpiresAt DateTime?
   captureComplete    Boolean           @default(false)
   finalizationTriggeredAt DateTime?
   finalizationAttempts    Int       @default(0)
   createdAt          DateTime          @default(now())
+  captureComplete     Boolean           @default(false)
+  createdAt           DateTime          @default(now())
 
   room         Room                 @relation(fields: [roomId], references: [id], onDelete: Cascade)
   participants SessionParticipant[]
+  evaluation   Evaluation?
 
   @@index([state, endsAt])
   @@map("debate_sessions")
@@ -102,24 +142,96 @@ model MediaWebhookEvent {
 }
 
 model SessionParticipant {
-  id             String   @id @default(uuid()) @db.Uuid
-  sessionId      String   @db.Uuid
-  userId         String   @db.Uuid
-  slot           Int
-  consentAt      DateTime?
-  consentVersion String?  @db.VarChar(64)
-  isReady        Boolean  @default(false)
-  microphoneReady Boolean @default(false)
-  audioObservedAt DateTime?
+  id                 String    @id @default(uuid()) @db.Uuid
+  sessionId          String    @db.Uuid
+  userId             String    @db.Uuid
+  slot               Int
+  consentAt          DateTime?
+  consentVersion     String?   @db.VarChar(64)
+  isReady            Boolean   @default(false)
+  microphoneReady    Boolean   @default(false)
+  audioObservedAt    DateTime?
   disconnectDeadline DateTime?
-  audioConnected Boolean  @default(false)
-  joinedAt       DateTime @default(now())
+  audioConnected     Boolean   @default(false)
+  joinedAt           DateTime  @default(now())
 
-  session DebateSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
-  user    User          @relation(fields: [userId], references: [id], onDelete: Restrict)
+  session            DebateSession       @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  user               User                @relation(fields: [userId], references: [id], onDelete: Restrict)
+  participantResults ParticipantResult[]
+  claimChecks        ClaimCheck[]
 
   @@unique([sessionId, userId])
   @@unique([sessionId, slot])
   @@index([userId, joinedAt])
   @@map("debate_participants")
+}
+
+model Evaluation {
+  id              String           @id @default(uuid()) @db.Uuid
+  sessionId       String           @unique @db.Uuid
+  status          EvaluationStatus @default(COMPLETED)
+  rubricVersion   String           @db.VarChar(64)
+  modelId         String?          @db.VarChar(128)
+  summaryFeedback String?          @db.VarChar(2000)
+  evaluatedAt     DateTime?
+  failureCode     String?          @db.VarChar(40)
+  guarded         Boolean          @default(true)
+  evidenceMode    String           @default("disabled") @db.VarChar(16)
+
+  session            DebateSession       @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  participantResults ParticipantResult[]
+  claimChecks        ClaimCheck[]
+
+  @@map("evaluations")
+}
+
+model ParticipantResult {
+  id            String   @id @default(uuid()) @db.Uuid
+  evaluationId  String   @db.Uuid
+  participantId String   @db.Uuid
+  subscore1     Int
+  subscore2     Int
+  subscore3     Int
+  subscore4     Int
+  totalScore    Int
+  feedback      String?  @db.VarChar(2000)
+  createdAt     DateTime @default(now())
+
+  evaluation  Evaluation         @relation(fields: [evaluationId], references: [id], onDelete: Cascade)
+  participant SessionParticipant @relation(fields: [participantId], references: [id], onDelete: Cascade)
+
+  @@unique([evaluationId, participantId])
+  @@map("participant_results")
+}
+
+model ClaimCheck {
+  id              String   @id @default(uuid()) @db.Uuid
+  evaluationId    String   @db.Uuid
+  participantId   String?  @db.Uuid
+  claimParaphrase String   @db.VarChar(1000)
+  verdict         String   @db.VarChar(64)
+  rationale       String?  @db.VarChar(1500)
+  createdAt       DateTime @default(now())
+
+  evaluation  Evaluation          @relation(fields: [evaluationId], references: [id], onDelete: Cascade)
+  participant SessionParticipant? @relation(fields: [participantId], references: [id], onDelete: SetNull)
+  sources     ClaimSource[]
+
+  @@index([evaluationId])
+  @@map("claim_checks")
+}
+
+model ClaimSource {
+  id           String    @id @default(uuid()) @db.Uuid
+  claimCheckId String    @db.Uuid
+  title        String    @db.VarChar(300)
+  url          String?   @db.VarChar(1000)
+  accessedAt   DateTime?
+  citationNote String?   @db.VarChar(1000)
+  createdAt    DateTime  @default(now())
+
+  claimCheck ClaimCheck @relation(fields: [claimCheckId], references: [id], onDelete: Cascade)
+
+  @@index([claimCheckId])
+  @@map("claim_sources")
 }

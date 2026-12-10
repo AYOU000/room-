@@ -15,7 +15,7 @@ export function JoinRoomCard({ onJoin }: { onJoin: (code: string) => Promise<Joi
   const [code, setCode] = useState("");
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
-  const [joined, setJoined] = useState(false);
+  const [joinedRoomId, setJoinedRoomId] = useState<string | null>(null);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -29,7 +29,7 @@ export function JoinRoomCard({ onJoin }: { onJoin: (code: string) => Promise<Joi
     setSubmitting(true);
     try {
       const result = await onJoin(trimmed);
-      if (result.ok) setJoined(true);
+      if (result.ok) setJoinedRoomId(result.roomId);
       else setError(failureMessage[result.reason]);
     } catch {
       setError("Could not reach the server. Try again in a moment.");
@@ -48,11 +48,14 @@ export function JoinRoomCard({ onJoin }: { onJoin: (code: string) => Promise<Joi
         Paste the code your opponent shared. Each room holds exactly two people.
       </p>
 
-      {joined ? (
+      {joinedRoomId ? (
         <p role="status" className="rounded-[7px] border border-olive-light bg-[#fbfdef] p-4 text-xs leading-[1.7]">
-          You're in. The waiting room comes next; for now you can{" "}
-          <Link to="/room/sample" className="font-bold underline underline-offset-2">
-            preview the debate room
+          You're in. Open the waiting room to mark yourself ready and start the debate:{" "}
+          <Link
+            to={`/lobby?room=${encodeURIComponent(joinedRoomId)}`}
+            className="font-bold underline underline-offset-2"
+          >
+            go to waiting room
           </Link>
           .
         </p>

@@ -1,3 +1,4 @@
+import { Link } from "react-router";
 import type { EvaluationStatus, RecentDebate, SessionStatus } from "./types";
 
 const dateFormat = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric" });
@@ -42,8 +43,12 @@ export function RecentDebates({ debates }: { debates: RecentDebate[] }) {
           </h2>
           <p className="mt-1 text-[11px] text-muted">Only you and your opponent can see these.</p>
         </div>
-        {/* History page is not built yet; this becomes a router Link to /history. */}
-        <span className="text-[11px] font-bold whitespace-nowrap text-faint">Full history soon</span>
+        <Link
+          to="/history"
+          className="text-[11px] font-bold whitespace-nowrap underline underline-offset-2 hover:text-ink"
+        >
+          Full history
+        </Link>
       </div>
 
       {debates.length === 0 ? (
@@ -55,26 +60,28 @@ export function RecentDebates({ debates }: { debates: RecentDebate[] }) {
           {debates.map((debate) => {
             const status = sessionLabel[debate.status];
             return (
-              <li
-                key={debate.sessionId}
-                className="grid gap-3 border-b border-line px-5 py-4 last:border-b-0 sm:grid-cols-[1fr_auto] sm:items-center sm:gap-6 sm:px-7.5"
-              >
-                <div className="min-w-0">
-                  <p className="text-[13px] leading-snug font-bold wrap-break-word">{debate.topic}</p>
-                  <p className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-muted">
-                    <span>vs {debate.opponentName}</span>
-                    <span aria-hidden="true">·</span>
-                    <time dateTime={debate.startedAt}>{dateFormat.format(new Date(debate.startedAt))}</time>
-                    <span aria-hidden="true">·</span>
-                    <span>{debate.durationMinutes} min</span>
-                  </p>
-                </div>
-                <div className="flex items-center justify-between gap-4 sm:justify-end">
-                  <span className={`rounded border px-2 py-1 text-[10px] font-bold ${status.className}`}>{status.text}</span>
-                  <div className="sm:w-36 sm:text-right">
-                    <Result debate={debate} />
+              <li key={debate.sessionId} className="border-b border-line last:border-b-0">
+                <Link
+                  to={`/results/${debate.sessionId}`}
+                  className="grid gap-3 px-5 py-4 transition-colors hover:bg-surface sm:grid-cols-[1fr_auto] sm:items-center sm:gap-6 sm:px-7.5"
+                >
+                  <div className="min-w-0">
+                    <p className="text-[13px] leading-snug font-bold wrap-break-word">{debate.topic}</p>
+                    <p className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-muted">
+                      <span>vs {debate.opponentName}</span>
+                      <span aria-hidden="true">·</span>
+                      <time dateTime={debate.startedAt}>{dateFormat.format(new Date(debate.startedAt))}</time>
+                      <span aria-hidden="true">·</span>
+                      <span>{debate.durationMinutes} min</span>
+                    </p>
                   </div>
-                </div>
+                  <div className="flex items-center justify-between gap-4 sm:justify-end">
+                    <span className={`rounded border px-2 py-1 text-[10px] font-bold ${status.className}`}>{status.text}</span>
+                    <div className="sm:w-36 sm:text-right">
+                      <Result debate={debate} />
+                    </div>
+                  </div>
+                </Link>
               </li>
             );
           })}
