@@ -87,6 +87,8 @@ services:
     build: *api-build
     environment:
       <<: *api-env
+      CONSENT_VERSION: ${CONSENT_VERSION:-privacy-v1}
+      EVIDENCE_LIVE_APPROVED: ${EVIDENCE_LIVE_APPROVED:-false}
       EVIDENCE_MODE: ${EVIDENCE_MODE:-disabled}
       EVALUATION_APPROVED: ${EVALUATION_APPROVED:-false}
       EVALUATION_PROVIDER: ${EVALUATION_PROVIDER:-}

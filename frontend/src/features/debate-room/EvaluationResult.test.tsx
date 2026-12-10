@@ -67,3 +67,13 @@ it('renders retrieved source metadata, attribution and missing evidence on the m
   expect(screen.getByText('insufficient evidence')).toBeInTheDocument();
   expect(screen.getByText('Opponent · Library adoption')).toBeInTheDocument();
 });
+
+it('displays the live claim citation and its UTC access time',async()=>{
+  const source = {title:'RFC 2606',url:'https://www.rfc-editor.org/rfc/rfc2606.txt',accessedAt:'2026-12-09T10:44:06.311Z'};
+  server(async()=>Response.json({...result('completed'),evidenceVerification:'live',claimChecks:[
+    {participantId:'alice',claimParaphrase:'Reserved use of example.com in documentation.',verdict:'supported',explanation:'Publisher passage matched.',sources:[source]}]}));
+  renderRoute(path);
+  expect(await screen.findByRole('link',{name:source.title})).toHaveAttribute('href',source.url);
+  expect(screen.getByText(source.accessedAt)).toBeInTheDocument();
+  expect(screen.getByText(/checked against a live publisher document/)).toBeInTheDocument();
+});

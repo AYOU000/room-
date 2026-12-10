@@ -25,6 +25,16 @@ describe('live lobby',()=>{
   await user.click(screen.getByRole('button',{name:'Ready'}));
   expect(fetch).toHaveBeenCalledWith(expect.stringContaining('/ready'),expect.objectContaining({method:'POST',body:JSON.stringify({ready:true,consentVersion:'privacy-v1'})}));
  });
+ it('requires consent to the live tools notice before sending its version',async()=>{
+  setAuthSession({userId:'guest',accessToken:'test-token'});
+  vi.stubGlobal('fetch',vi.fn(async()=>Response.json({...snapshot,requiredConsentVersion:'privacy-evidence-v2'})));
+  const user=userEvent.setup();renderRoute('/lobby?room=room-id');
+  expect(await screen.findByText(/a fixed public search query/)).toBeInTheDocument();
+  expect(screen.getByRole('button',{name:'Ready'})).toBeDisabled();
+  await user.click(screen.getByRole('checkbox'));
+  await user.click(screen.getByRole('button',{name:'Ready'}));
+  expect(fetch).toHaveBeenCalledWith(expect.stringContaining('/ready'),expect.objectContaining({body:JSON.stringify({ready:true,consentVersion:'privacy-evidence-v2'})}));
+ });
  it('keeps the join form usable when the last guest slot is taken', async () => {
   setAuthSession({userId:'guest',accessToken:'test-token'});
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(

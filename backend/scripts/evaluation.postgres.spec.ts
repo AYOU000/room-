@@ -1,3 +1,5 @@
+import { replayAcceptance } from './deepseek-acceptance-tools.js';
+import type { ToolRequest } from '../src/deepseek-retrieval.js';
 import { randomUUID, randomBytes } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
 import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest';
@@ -95,15 +97,30 @@ it('rejects a late write using the database finish timestamp even without a work
   expect(await store.result(claim.sessionId,members[0])).toMatchObject({status:'failed',failureCode:'EXPIRED',participantResults:[]});
 });
 
-it('finishes two real sessions while the synthetic provider is blocked and serves private results through the signed-in API', async () => {
-  vi.stubEnv('EVIDENCE_MODE','offline');
+it.each(['offline','live'])('finishes two real sessions with %s evidence and serves private results through the signed-in API', async mode => {
+  vi.stubEnv('EVIDENCE_MODE',mode);
+  const notice = mode === 'live' ? 'privacy-evidence-v2' : 'privacy-v1';
+  vi.stubEnv('CONSENT_VERSION',notice);
+  vi.stubEnv('EVIDENCE_LIVE_APPROVED','true');
+  vi.stubEnv('EVALUATION_APPROVED','true');
+  vi.stubEnv('EVALUATION_PROVIDER','deepseek');
+  vi.stubEnv('EVALUATION_MODEL','deepseek-flash');
+  vi.stubEnv('EVALUATION_API_KEY',randomUUID());
+  let toolCalls = 0;
   vi.stubEnv('WHISPERLIVEKIT_URL','ws://fixture.invalid');
-  vi.stubEnv('EVALUATION_CONSENT_VERSION','privacy-v1');
+  vi.stubEnv('EVALUATION_CONSENT_VERSION',notice);
   const issuer = 'https://issuer.invalid';
   vi.stubEnv('AUTH_ISSUER',issuer); vi.stubEnv('AUTH_AUDIENCE','week4'); vi.stubEnv('AUTH_JWKS_URL',issuer+'/keys');
   const keys = await generateKeyPair('ES256');
   const jwk = {...await exportJWK(keys.publicKey),kid:'fixture',alg:'ES256'};
-  vi.stubGlobal('fetch', vi.fn(async (url:string) => {
+  vi.stubGlobal('fetch', vi.fn(async (url:string, init?: RequestInit) => {
+    if (mode === 'live' && ['https://api.deepseek.com/v1/tools/search','https://api.deepseek.com/v1/tools/fetch'].includes(url)) {
+      const body = String(init?.body);
+      expect([marker,promptMarker,...members].some(value=>body.includes(value))).toBe(false);
+      toolCalls++;
+      const reply = replayAcceptance({url,body:JSON.parse(body)} as ToolRequest);
+      return new Response(reply.body,{status:reply.status});
+    }
     if (String(url) !== issuer+'/keys') throw new Error('Unexpected remote request');
     return Response.json({keys:[jwk]});
   }));
@@ -117,7 +134,7 @@ it('finishes two real sessions while the synthetic provider is blocked and serve
   vi.spyOn(LiveKitTranscription.prototype,'connect').mockImplementation(async function(this:LiveKitTranscription) {
     buffers.push(this.buffer);
     members.forEach((id,i) => this.buffer.bindTrack('TR'+i,id)!({segmentId:randomUUID(),revision:0,startMs:1,endMs:900,
-      text:(i === 0 ? 'HTTP and HTTPS both default to port 443. ' : 'All libraries use HTTPS. ') + 'reason '.repeat(50) + marker + ' ' + promptMarker,isFinal:true}));
+      text:(i === 0 ? 'HTTP and HTTPS both default to port 443. ' : 'All libraries use HTTPS. ') + (mode === 'live' ? 'Example.com is reserved for documentation. ' : '') + 'reason '.repeat(50) + marker + ' ' + promptMarker,isFinal:true}));
   });
   // Replace only RTC/ASR transport and its physical coverage observation. Exercise the real buffer, handoff and store.
   vi.spyOn(LiveKitTranscription.prototype,'finish').mockImplementation(async function(this:LiveKitTranscription) { this.buffer.freeze(); });
@@ -136,6 +153,7 @@ it('finishes two real sessions while the synthetic provider is blocked and serve
     await runtime.tick();
     const claims = [await seed('ACTIVE'),await seed('ACTIVE')];
     for (const claim of claims) {
+      if (mode === 'live') await db.sessionParticipant.updateMany({where:{sessionId:claim.sessionId}, data:{consentVersion:notice}});
       const row = await db.debateSession.findUniqueOrThrow({where:{id:claim.sessionId}});
       runtime.onSessionState({session:{...row,state:'active'},participants:members.map(participantId => ({participantId}))});
       const path = '/api/sessions/'+row.id;
@@ -161,13 +179,19 @@ it('finishes two real sessions while the synthetic provider is blocked and serve
     });
     const response = await request(app).get(path).set('Authorization',token).expect(200);
     expect(response.headers['cache-control']).toContain('no-store');
-    expect(response.body).toMatchObject({modelId:'synthetic-fixture',status:'completed',evidenceVerification:'offline'});
-    expect(response.body.claimChecks.map((c:{verdict:string}) => c.verdict).sort()).toEqual(['insufficient_evidence','mixed']);
+    expect(response.body).toMatchObject({modelId:'synthetic-fixture',status:'completed',evidenceVerification:mode});
+    expect(response.body.claimChecks.map((c:{verdict:string}) => c.verdict).sort()).toEqual(mode === 'live' ? ['insufficient_evidence','mixed','supported','supported'] : ['insufficient_evidence','mixed']);
+    expect(toolCalls).toBe(mode==='live'?4:0);
+    if (mode === 'live') {
+      const source = response.body.claimChecks.find((c:{verdict:string})=>c.verdict==='supported').sources[0];
+      expect(source).toMatchObject({title:'RFC 2606 — Reserved Top Level DNS Names',url:'https://www.rfc-editor.org/rfc/rfc2606.txt'});
+      expect(new Date(source.accessedAt).toISOString()).toBe(source.accessedAt);
+    }
     expect(response.body.claimChecks.find((c:{verdict:string}) => c.verdict === 'mixed').sources).toHaveLength(2);
     const history = await request(app).get('/api/history?view=frontend').set('Authorization',token).expect(200);
     expect(history.body.entries.find((s:{sessionId:string}) => s.sessionId === claims[0].sessionId).scores).toEqual({you:76,opponent:76});
     const dto = await request(app).get(path+'?view=dto').set('Authorization',token).expect(200);
-    expect(dto.body.result.claimChecks).toHaveLength(2);
+    expect(dto.body.result.claimChecks).toHaveLength(mode === 'live' ? 4 : 2);
     expect(response.body.participantResults.map((r:{total:number}) => r.total)).toEqual([76,76]);
     const output = JSON.stringify([audits,response.body]);
     expect(output.includes(marker) || output.includes(promptMarker)).toBe(false);

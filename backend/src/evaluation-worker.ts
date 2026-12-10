@@ -1,4 +1,4 @@
-import { verifyOffline, noEvidence, type Evidence } from './claim-evidence.js';
+import { verifyOffline, noEvidence, exampleClaim, checkedClaim, type Evidence } from './claim-evidence.js';
 import { scoreOutput, type FailureCode, type Members } from './evaluation-contracts.js';
 import { InvalidOutput, TransientProviderError, type EvaluationProvider } from './evaluation-provider.js';
 import { retentionMs, type Claim, type EvaluationStore } from './evaluation-store.js';
@@ -16,7 +16,7 @@ export class EvaluationWorker {
   private slots = 0;
   private stopped = false;
   constructor(private readonly store: EvaluationStore, private readonly provider?: EvaluationProvider,
-    private readonly consentVersion?: string, private readonly offlineEvidence = false) {}
+    private readonly consentVersion?: string, private readonly evidenceProvider: boolean | ((signal: AbortSignal) => Promise<{title:string; url:string; accessedAt:string} | undefined>) = false) {}
 
   /** Returns after the durable claim. The request and its retries run independently. */
   submit(request: Claim, input: string | null): Promise<void> {
@@ -83,8 +83,8 @@ export class EvaluationWorker {
     this.pump();
   }
 
-  private async attempt(job: Job) {
-    if (!job.input || Date.now() >= job.deadline) throw new Error('EXPIRED');
+  private async boundedRequest<T>(job: Job, request: (signal: AbortSignal) => Promise<T>) {
+    if (Date.now() >= job.deadline) throw new Error('EXPIRED');
     const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, job.controller.signal]);
     const timeout = setTimeout(() => controller.abort('PROVIDER_TIMEOUT'), requestMs);
@@ -101,14 +101,14 @@ export class EvaluationWorker {
       // An uncooperative provider keeps its physical slot until settlement, even after a logical timeout.
       const call = Promise.resolve().then(() => {
         signal.throwIfAborted();
-        return this.provider!.evaluate(job.input!, signal);
+        return request(signal);
       }).finally(() => {
         job.inFlight = false;
         this.releaseSlotIfIdle(job);
       });
       const raw = await Promise.race([call, aborted]);
       if (Date.now() >= expires) throw new Error('PROVIDER_TIMEOUT');
-      try { return scoreOutput(raw, job.members); } catch { throw new InvalidOutput(); }
+      return raw;
     } catch (error) {
       if (error instanceof TransientProviderError && Date.now() >= expires) throw new Error('PROVIDER_TIMEOUT');
       throw error;
@@ -116,6 +116,11 @@ export class EvaluationWorker {
       clearTimeout(timeout);
       signal.removeEventListener('abort', rejectAbort!);
     }
+  }
+  private async attempt(job: Job) {
+    if (!job.input) throw new Error('EXPIRED');
+    const raw = await this.boundedRequest(job, signal => this.provider!.evaluate(job.input!, signal));
+    try { return scoreOutput(raw, job.members); } catch { throw new InvalidOutput(); }
   }
   private async run(job: Job) {
     let reason: FailureCode = 'PROVIDER_ERROR';
@@ -127,11 +132,24 @@ export class EvaluationWorker {
         rows = await this.attempt(job);
       }
       let evidence: Evidence = noEvidence;
-      if (this.offlineEvidence && job.input) {
+      if (this.evidenceProvider && job.input) {
         try { evidence = verifyOffline(job.input, job.members); }
         catch { evidence = {mode:'unavailable',claims:[]}; }
       }
       job.input = null;
+      if (typeof this.evidenceProvider === 'function' && evidence.claims.some(c => c.claimParaphrase === exampleClaim)) {
+        // The transport receives only a cancellation signal. The input was released above.
+        try {
+          const source = await this.boundedRequest(job, this.evidenceProvider);
+          if (source) {
+            const claims = evidence.claims.map(c => c.claimParaphrase === exampleClaim ? checkedClaim.parse({
+              ...c, verdict: 'supported', explanation: 'The retrieved publisher document reserves example.com for illustrative use.',
+              sources: [source],
+            }) : c);
+            evidence = {mode:'live', claims};
+          }
+        } catch { /* Keep only the locally verified claims on tool failure. */ }
+      }
       job.controller.signal.throwIfAborted();
       reason = 'STORAGE_ERROR';
       await this.store.complete(job.id!, rows, job.controller.signal, evidence);

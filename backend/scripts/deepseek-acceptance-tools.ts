@@ -1,39 +1,8 @@
-import {
-  readFetchedContent,
-  retrieveDeepSeekPages,
-  type SearchCounts,
-  type ToolReply,
-  type ToolRequest,
-} from '../src/deepseek-retrieval.js';
+import { readFetchedContent, type ToolReply, type ToolRequest } from '../src/deepseek-retrieval.js';
+import { exampleDomains } from '../src/example-domain-evidence.js';
+export { exampleDomainEvidence, searchExampleDomains as searchAcceptance } from '../src/example-domain-evidence.js';
 
-const exampleDomains = 'https://www.iana.org/help/example-domains';
-const approved = new Set([exampleDomains, 'https://www.iana.org/domains/reserved']);
-
-// Match only these whole IANA documents. Return a server-owned URL and never
-// forward a provider-supplied fragment, query, authority or path to Fetch.
-const ianaOrigin = /^https:\/\/(?:www\.)?iana\.org(?::443)?(?=\/|$)/i;
-function ianaDocument(raw: string): string | undefined {
-  const document = raw.split('#', 1)[0];
-  const match = ianaOrigin.exec(document);
-  if (!match || /[\s\\]/.test(raw)) return;
-  const path = document.slice(match[0].length).replace(/\/$/, '');
-  const canonical = 'https://www.iana.org' + path;
-  return approved.has(canonical) ? canonical : undefined;
-}
-
-export function searchAcceptance(
-  onSearch: (counts: Readonly<SearchCounts> & { otherIanaUrl: number }) => void,
-) {
-  let otherIanaUrl = 0;
-  return retrieveDeepSeekPages('site:iana.org example domains', approved, 1, {
-    resolveAlias(raw) {
-      const canonical = ianaDocument(raw);
-      if (!canonical && ianaOrigin.test(raw)) otherIanaUrl++;
-      return canonical;
-    },
-    onSearch: (counts) => onSearch({ ...counts, otherIanaUrl }),
-  });
-}
+const rfcText = 'https://www.rfc-editor.org/rfc/rfc2606.txt';
 
 // Deliberately has no URL argument. The single response tests provider Fetch
 // connectivity only and is never eligible as a search-derived citation.
@@ -43,21 +12,31 @@ export function* fetchAcceptance(): Generator<ToolRequest, void, ToolReply> {
 }
 
 export function replayAcceptance(request: ToolRequest): ToolReply {
-  return {
-    status: 200,
-    body: JSON.stringify(
-      'query' in request.body
-        ? {
-            results: [
-              {
-                url: exampleDomains + '/#overview',
-                title: 'Example Domains',
-                snippet: 'Reserved examples',
-                date: null,
-              },
-            ],
-          }
-        : { content: 'IANA maintains example domains for use in documentation.' },
-    ),
-  };
+  if ('query' in request.body) {
+    const urls = ['https://www.rfc-editor.org/info/rfc2606', rfcText + '#page-3', 'https://other.invalid/'];
+    return {
+      status: 200,
+      body: JSON.stringify({
+        results: urls.map((url) => ({ url, title: 'Search fixture', snippet: 'Index entry', date: null })),
+      }),
+    };
+  }
+  const { url } = request.body;
+  if (url === exampleDomains)
+    return {
+      status: 200,
+      body: JSON.stringify({
+        content:
+          'A number of domains such as example.com and example.org are maintained for documentation purposes.',
+      }),
+    };
+  if (url === rfcText)
+    return {
+      status: 200,
+      body: JSON.stringify({
+        content:
+          'The Internet Assigned Numbers Authority (IANA) also currently has the following second level domain names reserved which can be used as examples.\n\nexample.com\nexample.net\nexample.org',
+      }),
+    };
+  return { status: 404, body: '' };
 }

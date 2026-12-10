@@ -9,7 +9,7 @@ type Score = { participantId: string; argumentQuality: number; reasoning: number
   persuasiveness: number; total: number; feedback: string };
 type Claim = { participantId: string; claimParaphrase: string; verdict: 'supported'|'contradicted'|'mixed'|'insufficient_evidence';
   explanation: string; sources: {title:string; url:string; accessedAt:string}[] };
-type Metadata = { sessionId: string; rubricVersion: string; assessmentNotice: string; evidenceVerification: 'disabled'|'offline'|'unavailable'; claimChecks: Claim[] };
+type Metadata = { sessionId: string; rubricVersion: string; assessmentNotice: string; evidenceVerification: 'disabled'|'offline'|'live'|'unavailable'; claimChecks: Claim[] };
 export type Result = Metadata & (
   | { status: 'pending' | 'processing'; modelId: string | null; evaluatedAt: null; failureCode: null; participantResults: [] }
   | { status: 'failed' | 'unavailable'; modelId: string | null; evaluatedAt: string | null; failureCode: string; participantResults: [] }
@@ -83,9 +83,9 @@ function MemberResult({ auth, sessionId }: { auth: AuthSession; sessionId: strin
       </section>)}
       <p>Model {result.modelId} · Rubric {result.rubricVersion} · <time dateTime={result.evaluatedAt}>{new Date(result.evaluatedAt).toLocaleString()}</time></p>
     </>}
-    {result.evidenceVerification === 'offline' ? <section aria-label="Claim checks" className="space-y-3">
+    {(result.evidenceVerification === 'offline' || result.evidenceVerification === 'live') ? <section aria-label="Claim checks" className="space-y-3">
       <h2 className="font-bold">Claim checks</h2>
-      <p>Checked against offline references. These findings are separate from the debate scores.</p>
+      <p>{result.evidenceVerification === 'live' ? 'The example.com claim was checked against a live publisher document. Other checks use offline references.' : 'Checked against offline references.'} These findings are separate from the debate scores.</p>
       {result.claimChecks.length === 0 && <p>No checkable claims matched the offline collection.</p>}
       {result.claimChecks.map(claim => <article key={claim.participantId + claim.claimParaphrase} className="rounded border p-4">
         <h3>{claim.participantId === auth.userId ? 'You' : 'Opponent'} · {claim.claimParaphrase}</h3>

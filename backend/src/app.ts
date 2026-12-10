@@ -140,7 +140,7 @@ export function createApp(options: {
   app.use(createRoomRouter({
     service: roomService,
     authenticate: authenticateUser,
-    consentVersion: options.consentVersion,
+    consentVersion: options.consentVersion ?? process.env.CONSENT_VERSION,
     now: options.now,
     onSessionState: app.locals.sessionRuntime?.onSessionState,
   }));

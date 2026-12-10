@@ -1,4 +1,4 @@
-import { fetchAcceptance, searchAcceptance } from './deepseek-acceptance-tools.js';
+import { exampleDomainEvidence, fetchAcceptance, searchAcceptance } from './deepseek-acceptance-tools.js';
 import { it, expect } from 'vitest';
 import { retrieveDeepSeekPages, maxToolBytes } from '../src/deepseek-retrieval.js';
 const url = 'https://www.rfc-editor.org/rfc/rfc9110.html#section-4.2.1';
@@ -56,10 +56,12 @@ it('rejects oversized queries, invalid JSON, malformed search rows, oversized re
 
 const examplePage = 'https://www.iana.org/help/example-domains';
 const reservedPage = 'https://www.iana.org/domains/reserved';
-it('selects named IANA documents with a host-scoped query and reports only aggregate counts', () => {
+it('selects named documents with a fixed topical query and reports only aggregate counts', () => {
   const counts: unknown[] = [];
   const flow = searchAcceptance((c) => counts.push(c));
-  expect(flow.next().value).toMatchObject({ body: { query: 'site:iana.org example domains', count: 3 } });
+  expect(flow.next().value).toMatchObject({
+    body: { query: 'RFC 2606 Reserved Top Level DNS Names example.com', count: 3 },
+  });
   const results = [
     { ...hit, url: 'https://IANA.ORG:443/domains/reserved/#overview' },
     { ...hit, url: reservedPage },
@@ -70,7 +72,17 @@ it('selects named IANA documents with a host-scoped query and reports only aggre
     body: { url: reservedPage },
   });
   expect(counts).toEqual([
-    { returned: 3, exact: 0, alias: 1, duplicate: 1, untitled: 0, unapproved: 1, otherIanaUrl: 1 },
+    {
+      returned: 3,
+      exact: 0,
+      alias: 1,
+      duplicate: 1,
+      untitled: 0,
+      unapproved: 1,
+      otherIanaUrl: 1,
+      otherStandardsUrl: 0,
+      catalogLanding: 0,
+    },
   ]);
   expect(flow.next(ok({ content: 'Markdown' })).done).toBe(true);
 });
@@ -151,4 +163,88 @@ it('standalone connectivity yields one fixed Fetch and validates bounded Markdow
     rejected.next();
     expect(() => rejected.next(reply)).toThrow();
   }
+});
+
+const rfcText = 'https://www.rfc-editor.org/rfc/rfc2606.txt';
+const rfcPassage =
+  'The Internet Assigned Numbers Authority (IANA) also currently has the following second level domain names reserved which can be used as examples.';
+const domainList = 'example.com\nexample.net\nexample.org';
+
+it('derives one synthetic citation from a selected standards document and its fetched section', () => {
+  const flow = searchAcceptance(() => {});
+  flow.next();
+  const results = [
+    { ...hit, url: 'https://www.rfc-editor.org/info/rfc2606' },
+    { ...hit, url: rfcText + '#page-3', title: 'untrusted title' },
+  ];
+  expect(flow.next(ok({ results })).value).toEqual({
+    url: 'https://api.deepseek.com/v1/tools/fetch',
+    body: { url: rfcText },
+  });
+  const pageBreak =
+    'Eastlake & Panitz Best Current Practice [Page 2]\fRFC 2606 Reserved Top Level DNS Names June 1999';
+  const fetched = flow.next(ok({ content: [rfcPassage, pageBreak, domainList].join('\n') }));
+  if (!fetched.done || fetched.value.length !== 1) throw new Error('Expected one fetched page');
+  const evidence = exampleDomainEvidence(fetched.value[0]);
+  expect(evidence.sourceId).toBe('rfc2606-text');
+  expect(evidence.citation).toEqual({
+    title: 'RFC 2606 — Reserved Top Level DNS Names',
+    url: rfcText,
+    accessedAt: new Date(evidence.citation.accessedAt).toISOString(),
+  });
+});
+it('counts review-only publisher pages and leaves a three-rejection search without a Fetch', () => {
+  let counts: unknown;
+  const flow = searchAcceptance((value) => {
+    counts = value;
+  });
+  flow.next();
+  const results = [
+    'https://datatracker.ietf.org/doc/rfc2606/',
+    'https://www.rfc-editor.org/rfc/rfc2606.txt?secret=marker',
+    'https://datatracker.ietf.org.example.invalid/doc/html/rfc2606',
+  ].map((url) => ({ ...hit, url }));
+  expect(flow.next(ok({ results }))).toEqual({ done: true, value: [] });
+  expect(counts).toMatchObject({
+    returned: 3,
+    unapproved: 3,
+    exact: 0,
+    alias: 0,
+    otherStandardsUrl: 2,
+    catalogLanding: 1,
+  });
+});
+it('requires the fetched passage for this claim and source, even when a search snippet matches', () => {
+  const flow = searchAcceptance(() => {});
+  flow.next();
+  flow.next(ok({ results: [{ ...hit, url: rfcText, snippet: rfcPassage + ' ' + domainList }] }));
+  const fetched = flow.next(ok({ content: 'Rate limit notice' }));
+  if (!fetched.done) throw new Error('Expected bounded Fetch');
+  expect(() => exampleDomainEvidence(fetched.value[0])).toThrow('SOURCE_PASSAGE_NOT_FOUND');
+  expect(() => exampleDomainEvidence({ url: examplePage, content: rfcPassage + ' ' + domainList })).toThrow(
+    'SOURCE_PASSAGE_NOT_FOUND',
+  );
+  expect(() =>
+    exampleDomainEvidence({ url: 'https://other.invalid/', content: rfcPassage + ' ' + domainList }),
+  ).toThrow('UNAPPROVED_SOURCE');
+});
+
+it('handles each configured publisher representation without crossing source identity', () => {
+  for (const url of [
+    'https://www.rfc-editor.org/rfc/rfc2606.html',
+    'https://datatracker.ietf.org/doc/html/rfc2606',
+  ]) {
+    const flow = searchAcceptance(() => {});
+    flow.next();
+    expect(flow.next(ok({ results: [{ ...hit, url }] })).value).toMatchObject({ body: { url } });
+    const fetched = flow.next(ok({ content: rfcPassage + '\n' + domainList }));
+    if (!fetched.done) throw new Error('Expected bounded Fetch');
+    expect(exampleDomainEvidence(fetched.value[0]).citation.url).toBe(url);
+  }
+  const iana = exampleDomainEvidence({
+    url: reservedPage,
+    content:
+      'A number of domains such as [example.com](https://example.com) and example.org are maintained for documentation purposes.',
+  });
+  expect(iana.citation.url).toBe(reservedPage);
 });

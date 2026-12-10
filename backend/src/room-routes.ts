@@ -38,6 +38,7 @@ export function createRoomRouter(options: {
   const router = Router();
   const authenticate = options.authenticate ?? authenticateMember1;
   const consentVersion = options.consentVersion ?? "privacy-v1";
+  const notice = consentVersion === "privacy-evidence-v2" ? {requiredConsentVersion: consentVersion} : {};
   const now = options.now ?? (() => new Date());
 
   router.post("/api/rooms/:roomId/leave", authenticate, validateBody(emptyBodySchema), async (req, res) => {
@@ -48,7 +49,7 @@ export function createRoomRouter(options: {
 
   router.get("/api/rooms/:roomId", authenticate, async (req, res) => {
     if (!options.service.readRoom) throw new AppError(503, "SERVICE_UNAVAILABLE");
-    res.json(await options.service.readRoom(pathUuid(req.params.roomId), authenticatedUserId(res), now()));
+    res.json({ ...await options.service.readRoom(pathUuid(req.params.roomId), authenticatedUserId(res), now()), ...notice });
   });
 
   router.post("/api/rooms/:roomId/cancel", authenticate, validateBody(emptyBodySchema), async (req, res) => {
@@ -66,13 +67,13 @@ export function createRoomRouter(options: {
       durationSeconds: body.durationSeconds,
       now: now(),
     });
-    res.status(201).json({ ...created.snapshot, inviteCode: created.inviteCode });
+    res.status(201).json({ ...created.snapshot, ...notice, inviteCode: created.inviteCode });
   });
 
   router.post("/api/rooms/join", authenticate, validateBody(joinRoomSchema), async (req, res) => {
     const body = req.body as ReturnType<typeof joinRoomSchema.parse>;
     const snapshot = await options.service.joinRoom(authenticatedUserId(res), body.inviteCode, now());
-    res.status(200).json(snapshot);
+    res.status(200).json({ ...snapshot, ...notice });
   });
 
   router.patch("/api/rooms/:roomId", authenticate, validateBody(updateRoomSchema), async (req, res) => {
@@ -80,7 +81,7 @@ export function createRoomRouter(options: {
     const snapshot = await options.service.updateRoom(
       pathUuid(req.params.roomId), authenticatedUserId(res), body, now(),
     );
-    res.status(200).json(snapshot);
+    res.status(200).json({ ...snapshot, ...notice });
   });
 
   router.post("/api/rooms/:roomId/ready", authenticate, validateBody(readySchema), async (req, res) => {
@@ -89,7 +90,7 @@ export function createRoomRouter(options: {
     const snapshot = await options.service.setReady(
       pathUuid(req.params.roomId), authenticatedUserId(res), body.consentVersion, body.ready, now(),
     );
-    res.status(200).json(snapshot);
+    res.status(200).json({ ...snapshot, ...notice });
   });
 
   router.post("/api/rooms/:roomId/start", authenticate, validateBody(emptyBodySchema), async (req, res) => {
@@ -97,7 +98,7 @@ export function createRoomRouter(options: {
       pathUuid(req.params.roomId), authenticatedUserId(res), consentVersion, now(),
     );
     options.onSessionState?.(snapshot);
-    res.status(200).json(snapshot);
+    res.status(200).json({ ...snapshot, ...notice });
   });
 
   router.post("/api/sessions/:sessionId/finish", authenticate, validateBody(emptyBodySchema), async (req, res) => {
@@ -105,7 +106,7 @@ export function createRoomRouter(options: {
       pathUuid(req.params.sessionId), authenticatedUserId(res), now(),
     );
     options.onSessionState?.(snapshot);
-    res.status(200).json(snapshot);
+    res.status(200).json({ ...snapshot, ...notice });
   });
 
   return router;
