@@ -1,4 +1,4 @@
-import { sessionEventSchema } from './room-contracts.js';
+import { sessionEventSchema, transcriptRevisionSchema, type TranscriptRevision } from './room-contracts.js';
 import { z } from 'zod';
 import { randomUUID } from 'node:crypto';
 import { AccessToken, RoomServiceClient, TrackType, TrackSource } from 'livekit-server-sdk';
@@ -81,14 +81,48 @@ export function sessionRuntime(db: PrismaClient, service: PrismaRoomLifecycleSer
         owners: participants.map(p => ({ ownerIdentity: p.userId, participantId: p.userId, slot: p.slot })) };
     });
   }
-  async function broadcast(id: string, type: string, payload: unknown) {
+  async function encode(id: string, type: 'session.state' | 'transcript.revision', payload: unknown) {
     const row = await db.debateSession.update({ where: { id }, data: { eventSequence: { increment: 1 } }, select: { eventSequence: true } });
-    const sequence = row.eventSequence;
-    const event = JSON.stringify(sessionEventSchema.parse({ event_id: randomUUID(), session_id: id, type, sequence, server_time: new Date().toISOString(), payload }));
-    for (const [socket, subscription] of clients) if (subscription.session === id && socket.readyState === WebSocket.OPEN) {
+    return JSON.stringify(sessionEventSchema.parse({ event_id: randomUUID(), session_id: id, type, sequence: row.eventSequence, server_time: new Date().toISOString(), payload }));
+  }
+  async function broadcast(id: string, type: 'session.state' | 'transcript.revision', payload: unknown, only?: WebSocket) {
+    const event = await encode(id, type, payload);
+    for (const [socket, subscription] of clients) if (subscription.session === id && socket.readyState === WebSocket.OPEN && (!only || socket === only)) {
       try { await member(id, subscription.user); } catch { socket.close(1008); continue; }
       if (socket.bufferedAmount > 65536) socket.close(1013); else socket.send(event);
     }
+  }
+  // Ephemeral relay buffer only: latest revision per segment, in memory, dropped when the session leaves ACTIVE.
+  // Nothing here is persisted or logged (privacy). M4 keeps its own copy for evaluation.
+  const MAX_SEGMENTS = 2000;
+  const transcripts = new Map<string, Map<string, TranscriptRevision>>();
+  /** Trusted M4 adapter only. Returns false for duplicate/stale revisions (nothing is relayed). */
+  async function publishTranscript(id: string, input: unknown): Promise<boolean> {
+    const segment = transcriptRevisionSchema.parse(input);
+    const session = await db.debateSession.findUnique({ where: { id }, include: { participants: true } });
+    if (!session || session.state !== 'ACTIVE') throw new AppError(409, 'STATE_CONFLICT');
+    if (segment.participant_id !== null && !session.participants.some(p => p.userId === segment.participant_id)) throw new AppError(422, 'INVALID_INPUT');
+    let buffer = transcripts.get(id);
+    if (!buffer) transcripts.set(id, buffer = new Map());
+    const previous = buffer.get(segment.segment_id);
+    if (previous && (previous.revision >= segment.revision || previous.is_final)) return false;
+    if (!previous && buffer.size >= MAX_SEGMENTS) throw new AppError(429, 'RATE_LIMITED');
+    buffer.set(segment.segment_id, segment);
+    await broadcast(id, 'transcript.revision', segment);
+    return true;
+  }
+  // Evaluation status relay. Without a registered adapter, finalization marks evaluation unavailable.
+  let evaluationAdapter = false;
+  const evaluationMoves: Record<string, string[]> = { PENDING: ['PROCESSING', 'FAILED', 'UNAVAILABLE'], PROCESSING: ['COMPLETED', 'FAILED'] };
+  /** Trusted M4 adapter only. Idempotent; illegal transitions throw. */
+  async function setEvaluationStatus(id: string, next: 'PROCESSING' | 'COMPLETED' | 'FAILED' | 'UNAVAILABLE') {
+    const session = await db.debateSession.findUnique({ where: { id } });
+    if (!session) throw new AppError(404, 'NOT_FOUND');
+    if (session.evaluationStatus === next) return;
+    if (!evaluationMoves[session.evaluationStatus]?.includes(next)) throw new AppError(409, 'STATE_CONFLICT');
+    const changed = await db.debateSession.updateMany({ where: { id, evaluationStatus: session.evaluationStatus }, data: { evaluationStatus: next } });
+    if (changed.count === 0) throw new AppError(409, 'STATE_CONFLICT');
+    await broadcast(id, 'session.state', await service.readRoom(session.roomId, (await db.room.findUniqueOrThrow({ where: { id: session.roomId } })).creatorId, new Date()));
   }
   let busy = false;
   async function tick() {
@@ -132,8 +166,9 @@ export function sessionRuntime(db: PrismaClient, service: PrismaRoomLifecycleSer
             await media.deleteRoom(roomName(session.id)).catch(error => {
               if (error?.code !== 'not_found' && error?.status !== 404) throw error;
             });
-            // No transcript/evaluator implementation exists yet: never imply evaluation succeeded.
-            await db.debateSession.updateMany({ where: { id: session.id, evaluationStatus: 'PENDING' }, data: { evaluationStatus: 'UNAVAILABLE' } });
+            transcripts.delete(session.id);
+            // Without an evaluation adapter never imply evaluation succeeded.
+            if (!evaluationAdapter) await db.debateSession.updateMany({ where: { id: session.id, evaluationStatus: 'PENDING' }, data: { evaluationStatus: 'UNAVAILABLE' } });
             await service.completeFinalization(session.id);
             // Keep closing a room recreated by an already-issued token until its grant expires.
             if (!current.mediaGrantExpiresAt || current.mediaGrantExpiresAt <= now) await db.debateSession.update({ where: { id: session.id }, data: { mediaClosed: true } });
@@ -168,6 +203,8 @@ export function sessionRuntime(db: PrismaClient, service: PrismaRoomLifecycleSer
           clients.set(socket, { user, session, authorization: input.authorization, alive: true });
           const { session: state } = await member(session, user);
           await broadcast(session, 'session.state', await service.readRoom(state.roomId, user, new Date()));
+          // Reconnect/late join: replay the live buffer to this socket only; clients dedupe by segment revision.
+          for (const segment of transcripts.get(session)?.values() ?? []) await broadcast(session, 'transcript.revision', segment, socket);
           clearTimeout(timeout);
         } catch { socket.close(1008); }
       });
@@ -186,5 +223,6 @@ export function sessionRuntime(db: PrismaClient, service: PrismaRoomLifecycleSer
     server.on('close', () => { clearInterval(timer); clearInterval(heartbeat); for (const socket of wss.clients) socket.terminate(); wss.close(); });
     void tick().catch(() => console.error('Session recovery failed'));
   }
-  return { routes, attach, asrTracks, asrAccess, asrToken: async (id: string) => (await asrAccess(id)).token, tick };
+  return { routes, attach, asrTracks, asrAccess, asrToken: async (id: string) => (await asrAccess(id)).token, tick,
+    publishTranscript, setEvaluationStatus, registerEvaluationAdapter: () => { evaluationAdapter = true; } };
 }

@@ -73,8 +73,16 @@ For each run record: date, build commit, host/region, browsers + versions, netwo
 
 **Latency (proposed target p95 one-way <400 ms at RTT ≤100 ms, loss <1%).** Measure, don't eyeball: read `remote-inbound-rtp.roundTripTime` and `inbound-rtp.jitterBufferDelay/jitterBufferEmittedCount` from `getStats()` every second for ≥5 min. One-way ≈ RTT/2 + jitter-buffer delay + ~20–40 ms capture/playout. Report p50/p95 and state the estimate method. If conditions exceed RTT 100 ms / loss 1%, record them and mark the target "not applicable", not "failed".
 
-## 5. Blockers / open with other members
+## 5. Implemented since the first draft
 
-- **Transcript revisions (M4):** no `transcript.revision` event exists yet; only `session.state` is relayed. Proposed contract for M4 to confirm: `{type:'transcript.revision', session_id, segment_id, revision:int, participantId, text, final:boolean}`. The client keeps the highest revision per `segment_id` and replaces text, never appends, so duplicates can't duplicate text. Not implemented until M4 agrees.
-- **M5:** public DNS/TLS, `use_external_ip`, TURN cert/domain, opened ports above.
-- **M3:** live UI replacing `DebateRoomPage` sample scenarios.
+- **Live room (M3):** `/room/:roomId` is now `DebateRoomPage` backed by the server (HTTP snapshot + `/api/events`). The sample UI moved to `/room/preview`. Timer = `endsAt - serverTime` advanced by `performance.now()` (wall-clock changes cannot extend it). Lobby navigates both members to the room when the server reports `active`. Mic denial, device list/change, mute, reconnecting banner, opponent-drop banner, end-confirmation, terminal states and evaluation status are wired.
+- **Transcript relay (M4 contract, PROPOSED):** event `transcript.revision` with payload `{segment_id, revision, participant_id|null, start_ms, end_ms, text, is_final}` (`backend/src/room-contracts.ts`). Trusted in-process entry points `publishTranscript(id, segment)` and `setEvaluationStatus(id, next)` on the session runtime; duplicates, stale revisions and anything after `is_final` are dropped before sequencing; unknown speakers rejected; the in-memory relay buffer (max 2000 segments) is replayed to a socket on (re)subscribe and discarded when the session leaves ACTIVE. The frontend keeps one row per `segment_id` (highest revision wins).
+- **Latency probe:** open the room with `?stats=1` to sample receiver-side WebRTC stats every second (RTT, jitter-buffer delay, loss, ICE candidate type), see p50/p95 and download JSON. One-way = RTT/2 + jitter buffer + 30 ms: an estimate, not mouth-to-ear.
+- `infra/livekit/livekit.production.example.yaml`: remote ICE + TURN template.
+
+## 6. Still open (cannot be closed from code)
+
+- **L1–L10 and the p95 <400 ms measurement** need two real networks, a public LiveKit host and TURN-TLS from M5. Run them with `?stats=1`, attach the JSON and fill in section 4.
+- **M4** must confirm the `transcript.revision` shape and call `publishTranscript`/`setEvaluationStatus` (and `registerEvaluationAdapter()` so finalization stops forcing `unavailable`). No ASR→LiveKit bridge exists in this repo.
+- **Auth:** the room page uses the existing bearer session (`useAuthSession`); registration/login is M1's.
+- Unverified against a real LiveKit/Postgres/browser: everything above is unit/mocked-tested only.

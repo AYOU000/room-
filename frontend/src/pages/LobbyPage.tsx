@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router';
+import { useNavigate, useSearchParams } from 'react-router';
 import { useAuthSession, type AuthSession } from '../lib/auth-session';
 import { roomRequest, type RoomSnapshot } from '../lib/room-api';
 
@@ -74,6 +74,10 @@ function SignedInLobby({auth}: {auth:AuthSession}) {
   return () => {stopped=true;controller.abort();clearTimeout(timer);};
  },[roomId,auth.accessToken]);
  const sessionId = room?.session.id;
+ const navigate = useNavigate();
+ const liveState = room?.session.state;
+ // Hand both members to the live room as soon as the server reports the session active.
+ useEffect(() => { if (liveState === 'active' && roomId) navigate(`/room/${encodeURIComponent(roomId)}`); }, [liveState, roomId, navigate]);
  useEffect(() => {
   if (!sessionId || !roomId) return;
   return subscribeSession(sessionId, auth.accessToken, snapshot => {

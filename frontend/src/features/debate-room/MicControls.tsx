@@ -79,7 +79,7 @@ export function MicControls({
         </select>
       </div>
 
-      <Button variant="danger" onClick={onEnd} disabled={disabled}>
+      <Button variant="danger" onClick={onEnd}>
         End debate <span aria-hidden="true">×</span>
       </Button>
     </div>
