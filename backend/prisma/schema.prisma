@@ -121,8 +121,6 @@ model DebateSession {
   finalizationTriggeredAt DateTime?
   finalizationAttempts    Int       @default(0)
   createdAt          DateTime          @default(now())
-  captureComplete     Boolean           @default(false)
-  createdAt           DateTime          @default(now())
 
   room         Room                 @relation(fields: [roomId], references: [id], onDelete: Cascade)
   participants SessionParticipant[]
