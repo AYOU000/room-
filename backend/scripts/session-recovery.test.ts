@@ -176,6 +176,20 @@ describe('finish, media shutdown and M4 hand-off', () => {
     expect(w.session.mediaClosed).toBe(true);
   });
 
+  it('a LiveKit outage while finishing still hands over to evaluation and retries the media shutdown', async () => {
+    const w = world();
+    finish(w);
+    w.spies[0]!.mockRejectedValue(new Error('livekit unreachable'));
+    const remove = w.spies[3]!.mockRejectedValue(new Error('livekit unreachable'));
+    await w.runtime.tick();
+    expect(w.submit).toHaveBeenCalledTimes(1);
+    expect(w.session).toMatchObject({ state: 'ENDED', endReason: 'USER_END', mediaClosed: false });
+    w.spies[0]!.mockImplementation(async () => [] as never);
+    remove.mockImplementation(async () => {});
+    await w.runtime.tick();
+    expect(w.session.mediaClosed).toBe(true);
+  });
+
   it('does not re-submit evaluation once it is no longer pending', async () => {
     const w = world();
     finish(w);

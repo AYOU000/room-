@@ -8,7 +8,7 @@ if [[ "$mode" != checks && "$mode" != integration ]]; then
   echo 'Usage: bash backend/scripts/ci.sh [checks|integration]' >&2
   exit 2
 fi
-python3 backend/scripts/check-layout.py "${STRUCTURE_BASE_REF:-2d25d68f1a94efd12cc9c0abb2c87f939ac9aa10}"
+python3 backend/scripts/check-layout.py "${STRUCTURE_BASE_REF:-7a86781d91fbc89df25bda43ec1fbe8622ba76ea}"
 python3 backend/scripts/secret-scan.py
 bash backend/scripts/run-gitleaks.sh
 
@@ -59,5 +59,5 @@ if [[ "$mode" == integration ]]; then
   bash backend/scripts/test-backup-restore.sh
 fi
 cd "$root_dir"
-python3 backend/scripts/check-layout.py "${STRUCTURE_BASE_REF:-2d25d68f1a94efd12cc9c0abb2c87f939ac9aa10}"
+python3 backend/scripts/check-layout.py "${STRUCTURE_BASE_REF:-7a86781d91fbc89df25bda43ec1fbe8622ba76ea}"
 echo 'PASS: requested CI checks completed. Feature-owner acceptance gates remain in SECURITY-TEST-REPORT.md.'

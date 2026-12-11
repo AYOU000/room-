@@ -387,7 +387,9 @@ export function sessionRuntime(db: PrismaClient, service: PrismaRoomLifecycleSer
           // A closed session stays in the sweep only so subscribers hear processing -> completed/failed.
           const settled = current.state !== 'FINISHING' && current.mediaClosed && current.evaluationStatus !== 'PENDING';
           if (!settled && ['FINISHING', 'ENDED', 'CANCELLED'].includes(current.state)) {
-            await closeHumans(session.id); // nobody may keep publishing; the ASR identity stays for the bounded drain
+            // Nobody may keep publishing; the ASR identity stays for the bounded drain. A LiveKit outage here must
+            // not throw away the transcript, so media shutdown is retried on later ticks until it succeeds.
+            await closeHumans(session.id).catch(() => {});
             const ids = session.participants.map(p => p.userId);
             const members: Members | null = ids.length === 2 ? [ids[0], ids[1]] : null;
             const capture = await finishCapture(session.id, current.state === 'FINISHING' ? current.endedAt : null, current.topicSnapshot, members);
@@ -397,10 +399,10 @@ export function sessionRuntime(db: PrismaClient, service: PrismaRoomLifecycleSer
               capture.input = null;
               await claimed;
             }
-            await closeMedia(session.id);
+            const closed = await closeMedia(session.id).then(() => true, () => false);
             await service.completeFinalization(session.id);
             // Keep closing a room recreated by an already-issued token until its grant expires.
-            if (!current.mediaGrantExpiresAt || current.mediaGrantExpiresAt <= now) await db.debateSession.update({ where: { id: session.id }, data: { mediaClosed: true } });
+            if (closed && (!current.mediaGrantExpiresAt || current.mediaGrantExpiresAt <= now)) await db.debateSession.update({ where: { id: session.id }, data: { mediaClosed: true } });
           }
           mediaFailures.delete(session.id);
           // Delivery failures must not terminate an otherwise healthy session.
