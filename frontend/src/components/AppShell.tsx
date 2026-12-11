@@ -1,7 +1,7 @@
 import { cachedSessions, removeSessionTranscript, removeStaleTranscripts } from "../features/debate-room/transcriptCache";
 import { getAuthSession, watchOtherTabs } from "../lib/auth-session";
 import { roomRequest, RoomApiError } from "../lib/room-api";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { Link, Outlet } from "react-router";
 import { ApiHealthProvider, apiStatusTone, useApiHealth, type ApiStatus } from "../lib/api-health";
 import { getCookie, refreshSessionRequest } from "../lib/auth-api";
@@ -99,12 +99,21 @@ function Footer() {
 
 export function AppShell() {
   const session = useAuthSession();
+  // A reload has to restore the session from its cookie first. Until then, don't render the visitor
+  // (sample data) version of a page: it would be swapped out from under whatever the member was typing.
+  const [restoring, setRestoring] = useState(() => !getAuthSession() && !!getCookie("room_csrf_token"));
+  useEffect(() => {
+    if (!restoring) return;
+    let current = true;
+    void refreshSessionRequest().catch(() => {}).finally(() => { if (current) setRestoring(false); });
+    return () => { current = false; };
+  }, [restoring]);
 
   useEffect(() => {
-    if (session) return;
+    if (session || restoring) return;
     if (!getCookie("room_csrf_token")) return;
     void refreshSessionRequest();
-  }, [session]);
+  }, [session, restoring]);
 
   const signedInAs = session?.userId;
 
@@ -144,7 +153,7 @@ export function AppShell() {
       <div className="mx-auto w-[calc(100%-36px)] sm:w-[min(1160px,calc(100%-64px))]">
         <Topbar />
         <main id="main">
-          <Outlet />
+          {restoring && !session ? <p role="status" className="py-20 text-center text-sm text-muted">Restoring your session…</p> : <Outlet />}
         </main>
         <Footer />
       </div>
