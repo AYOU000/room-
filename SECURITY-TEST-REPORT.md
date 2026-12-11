@@ -4,6 +4,8 @@ Member 5 • 6 November 2026 • baseline `2d25d68` • branch `member-5/securit
 
 Evidence uses synthetic credentials, requests and metadata. Exact counts/outcomes are recorded in `security-evidence.json`. Common-control tests and healthy core services do not certify the missing account/room/transcript/AI product flow.
 
+> Superseded for the current build by `ACCEPTANCE-EVIDENCE.md` (11 December 2026). The table below records 6 November.
+
 | Test | Evidence / observed result | State and next owner |
 | --- | --- | --- |
 | AT-01 Accounts | Media JWT signature/expiry and CSRF helper tests; no account/refresh implementation exists | BLOCKED: 1 implements Argon2id, cookie/JWT verification, atomic rotation/replay/family revocation and logout; 5 independently reviews |

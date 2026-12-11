@@ -44,6 +44,10 @@ The Node install steps extend trust via NODE_EXTRA_CA_CERTS only while the mount
 
 Login and registration are mounted only when `AUTH_JWT_SECRET` has at least 32 characters. `configure-local.py` now generates it. If your `.env` was created earlier, add one yourself (for example `openssl rand -hex 32`). Passwords are hashed with Argon2id; older scrypt hashes still verify. See `ROOM-TIMER-MEDIA-CONTRACTS.md` section 13 for the rate limits.
 
+## Attack checks
+
+Against a freshly started disposable stack: `SMOKE_BASE_URL=http://127.0.0.1:8080 node backend/scripts/attack-suite.mjs`. Set `INSPECT_CMD` to a command that prints service logs and a database dump to check that seeded markers are absent.
+
 ## HTTPS/WSS, ICE and TURN
 
 Outside development loopback use NODE_ENV=production, exact HTTPS ALLOWED_ORIGINS, WSS LIVEKIT_PUBLIC_URL and strong non-placeholder signing credentials. The API rejects remote plaintext origins/media URLs. Configure real APP_DOMAIN and MEDIA_DOMAIN DNS, then use `docker compose --profile production up -d --build --wait`. Caddy terminates HTTPS/WSS and restricts browser connect-src to the configured media host; its admin endpoint and access logs are disabled. Actual DNS/ACME/public HTTPS has not been exercised here.
@@ -61,6 +65,17 @@ The optional `transcription` profile uses `infra/WhisperLiveKit.Dockerfile`: Pyt
 Member 4 still owns the authenticated per-track LiveKit→ASR adapter, its health/auth contract, full inference dependency/model lock, resource sizing and upstream disk/telemetry review. The optional profile was not built/run and must not process private speech until those gates close. Add the actual adapter to the private ASR network after owner integration; do not expose an unauthenticated ASR UI or internal callback.
 
 LLM/retrieval keys are server-only. Before real text is sent, approve provider, region, retention/training policy, language, model version and cost ceiling. Official transcripts stay bounded in server memory; never reconstruct scoring from a browser cache. SEC-07 policies and tests remain with Member 4's real implementation.
+
+## Provider retention
+
+| Data | Goes to | Kept for | To stop it |
+| --- | --- | --- | --- |
+| Live speech text | private ASR service in the same stack | server memory only, purged after evaluation, at most 5 minutes after finish | do not set `WHISPERLIVEKIT_URL` |
+| Final transcript | evaluation provider, only when `EVALUATION_APPROVED=true` | **the provider's own policy: not verified by this project** | leave `EVALUATION_APPROVED=false` |
+| Fixed public search query and publisher URL | search/fetch provider, only when `EVIDENCE_LIVE_APPROVED=true` | provider policy: not verified | leave `EVIDENCE_LIVE_APPROVED=false` |
+| Temporary transcript copy | the participant's browser | until the debate ends or sign-out; expires 5 minutes after the end | cannot be removed while the browser is closed |
+
+Before any real user: record the provider, region, retention and training terms, and who approved them.
 
 ## Backups and recovery
 

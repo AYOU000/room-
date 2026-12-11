@@ -14,4 +14,18 @@ Member 5 • 6 November 2026 • main baseline `2d25d68`. Priorities below are S
 | M5-08 | Constraint retained | Main contains tracked Windows node_modules — repository owner/5 | Keep every original path/file and its folder layout; use clean disposable installs instead | check-layout.py forbids dependency edits/additions, missing main files and new folders; future cleanup needs a separately authorized layout change |
 | M5-09 | Release blocking | OPS-01/SEC-07 inference/model/provider approval — 4/5/operator | Private optional WhisperLiveKit scaffold and explicit adapter/model/retention requirements | No ASR model/profile build, real speech processing or provider compliance is claimed |
 
+## 11 December 2026 update (build `9004337`)
+
+M5-01 and M5-07 are partly closed: accounts, membership, room state, cache cleanup and evaluation now exist and are tested. Real audio, ASR and providers are still unproven.
+
+| ID | Severity | Finding and owner | Status |
+| --- | --- | --- | --- |
+| M5-10 | High | A LiveKit error while a debate was finishing discarded the transcript and evaluation (M2) | Fixed and retested (`session-recovery.test.ts`) |
+| M5-11 | Medium | After a reload, members briefly saw sample data and lost typed input (M3) | Fixed and retested in Chromium |
+| M5-12 | Low | Five wrong passwords from anyone lock that account's login for 15 minutes (M1) | Open, accepted for coursework |
+| M5-13 | Medium | Rate and lock counters are in memory: reset on restart, single instance only (M1/M5) | Open; required before replicas |
+| M5-14 | Low | The consent notice changed but its server version did not (M1/M4) | Open for team decision |
+| M5-15 | Release blocking | No real audio, two-network, clean Compose, Firefox/Safari or ASR-model evidence for this build (M2/M3/M4/M5) | Open |
+| M5-16 | Release blocking | Provider retention and training terms not approved (M4/operator) | Open; external scoring stays off unless approved |
+
 The native Prisma migration now passes in the isolated clean-volume core deployment. The old branch's previous environment failure is historical evidence, not a current blocker. Full product acceptance still requires the feature owners' work and AT-01–10 evidence.
