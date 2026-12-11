@@ -9,6 +9,7 @@ import { MicControls } from "../features/debate-room/MicControls";
 import { RoomBanner } from "../features/debate-room/RoomBanner";
 import { SpeakerCard } from "../features/debate-room/SpeakerCard";
 import { LiveTranscript } from "../features/debate-room/LiveTranscriptPanel";
+import { removeSessionTranscript } from "../features/debate-room/transcriptCache";
 import type { RoomParticipant } from "../features/debate-room/types";
 import { useServerCountdown } from "../features/debate-room/useServerCountdown";
 import { startAudioStats, summarize, type AudioSample } from "../lib/audio-stats";
@@ -79,6 +80,11 @@ function LiveRoom({ auth, roomId }: { auth: AuthSession; roomId: string }) {
 
   // The live transcript (Member 4's panel) clears itself when the session leaves ACTIVE (FR-17).
   useEffect(() => { if (state && state !== "active") setConfirmOpen(false); }, [state]);
+
+  // FR-17: any sign that the debate is over deletes the cached text.
+  useEffect(() => {
+    if (sessionId && state && state !== "active" && state !== "waiting") removeSessionTranscript(sessionId);
+  }, [sessionId, state]);
 
   const remainingMs = useServerCountdown(room?.session.endsAt, room?.session.serverTime);
 
@@ -160,7 +166,8 @@ function LiveRoom({ auth, roomId }: { auth: AuthSession; roomId: string }) {
           <div ref={audio.audio} />
           <StatsProbe room={audio.room} />
         </div>
-        <LiveTranscript sessionId={room.session.id} accessToken={auth.accessToken} participants={participants} />
+        <LiveTranscript sessionId={room.session.id} accessToken={auth.accessToken} participants={participants}
+          endsAt={room.session.endsAt} serverTime={room.session.serverTime} />
       </div>
 
       <EndDebateDialog open={confirmOpen && !ending} onCancel={() => setConfirmOpen(false)} onConfirm={() => void finish()} />

@@ -11,7 +11,8 @@ const failureMessage: Record<Extract<JoinRoomResult, { ok: false }>["reason"], s
   full: "This room already has two participants.",
 };
 
-export function JoinRoomCard({ onJoin }: { onJoin: (code: string) => Promise<JoinRoomResult> }) {
+// Real invite codes are case-sensitive, so the live card must not restyle what was typed.
+export function JoinRoomCard({ onJoin, caseSensitive = false }: { onJoin: (code: string) => Promise<JoinRoomResult>; caseSensitive?: boolean }) {
   const [code, setCode] = useState("");
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -65,14 +66,14 @@ export function JoinRoomCard({ onJoin }: { onJoin: (code: string) => Promise<Joi
             label="Invite code"
             value={code}
             onChange={(event) => setCode(event.target.value)}
-            placeholder="XXXX-XXXX-XXXX"
+            placeholder={caseSensitive ? "Paste the invite code" : "XXXX-XXXX-XXXX"}
             autoComplete="off"
-            autoCapitalize="characters"
+            autoCapitalize={caseSensitive ? "none" : "characters"}
             spellCheck={false}
             maxLength={64}
             error={error}
             disabled={submitting}
-            className="font-mono tracking-[1px] uppercase placeholder:normal-case"
+            className={caseSensitive ? "font-mono" : "font-mono tracking-[1px] uppercase placeholder:normal-case"}
           />
           <Button type="submit" disabled={submitting}>
             {submitting ? "Checking code..." : "Join room"}

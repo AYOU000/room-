@@ -1,3 +1,6 @@
+import { cachedSessions, removeSessionTranscript, removeStaleTranscripts } from "../features/debate-room/transcriptCache";
+import { getAuthSession, watchOtherTabs } from "../lib/auth-session";
+import { roomRequest, RoomApiError } from "../lib/room-api";
 import { useEffect } from "react";
 import { Link, Outlet } from "react-router";
 import { ApiHealthProvider, apiStatusTone, useApiHealth, type ApiStatus } from "../lib/api-health";
@@ -103,8 +106,27 @@ export function AppShell() {
     void refreshSessionRequest();
   }, [session]);
 
-  // Access tokens last 15 minutes and a debate can last 30, so renew while signed in.
   const signedInAs = session?.userId;
+
+  // FR-17/18: drop expired copies at startup and while running, and follow sign-outs made in other tabs.
+  useEffect(() => {
+    removeStaleTranscripts();
+    const timer = setInterval(removeStaleTranscripts, 15_000);
+    const stopWatching = watchOtherTabs();
+    return () => { clearInterval(timer); stopWatching(); };
+  }, []);
+
+  // A debate may have ended while this browser was closed: ask the server before keeping its text.
+  useEffect(() => {
+    if (!signedInAs) return;
+    for (const sessionId of cachedSessions(signedInAs)) {
+      roomRequest(getAuthSession()!.accessToken, `/sessions/${encodeURIComponent(sessionId)}/transcript`).catch(error => {
+        if (error instanceof RoomApiError && [401, 403, 404, 409].includes(error.status)) removeSessionTranscript(sessionId);
+      });
+    }
+  }, [signedInAs]);
+
+  // Access tokens last 15 minutes and a debate can last 30, so renew while signed in.
   useEffect(() => {
     if (!signedInAs) return;
     const timer = setInterval(() => void refreshSessionRequest(), 10 * 60_000);

@@ -1,4 +1,6 @@
 import { useSyncExternalStore } from "react";
+import { removeAllTranscripts, removeOtherAccounts } from "../features/debate-room/transcriptCache";
+import { announce, listen } from "./cleanup-channel";
 
 export type AuthSession = {
   userId: string;
@@ -19,8 +21,26 @@ function notify() {
 
 /** Login/refresh owner supplies verified-session metadata; never persist credentials. */
 export function setAuthSession(next: AuthSession | null) {
+  const previous = session?.userId ?? null;
+  const userId = next?.userId ?? null;
   session = next;
+  if (previous !== userId) {
+    // Signing out or switching account deletes every cached transcript, here and in other tabs.
+    if (previous) removeAllTranscripts();
+    if (userId) removeOtherAccounts(userId);
+    announce({ type: "account", userId, previous });
+  }
   notify();
+}
+
+/** Another tab signed out or signed in as someone else, which also replaced the shared cookie. */
+export function watchOtherTabs() {
+  return listen(({ userId, previous }) => {
+    if (!session || userId === session.userId || (userId === null && previous !== session.userId)) return;
+    session = null;
+    removeAllTranscripts();
+    notify();
+  });
 }
 
 export function updateAuthSession(patch: Partial<AuthSession>) {

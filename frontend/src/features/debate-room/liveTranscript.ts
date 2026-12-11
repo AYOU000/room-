@@ -46,7 +46,8 @@ function displaySegments(values: Iterable<TranscriptSegment>): TranscriptSegment
 }
 
 /** Attaches the transcript panel to authenticated room events. All text is held in memory. */
-export function subscribeTranscript(sessionId: string, accessToken: string, update: (view: View | null) => void) {
+export function subscribeTranscript(sessionId: string, accessToken: string, update: (view: View | null) => void,
+    ended: () => void = () => {}) {
   const url = new URL(`${API_URL}/api/events`, window.location.href);
   url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
   let socket: WebSocket | undefined;
@@ -141,6 +142,7 @@ export function subscribeTranscript(sessionId: string, accessToken: string, upda
         if (error instanceof RoomApiError && [401, 403, 404, 409].includes(error.status)) {
           stop();
           update(null);
+          ended();
         } else {
           resync();
         }
@@ -161,6 +163,7 @@ export function subscribeTranscript(sessionId: string, accessToken: string, upda
         if (event.type === 'session.state' && event.payload.session.state !== 'active') {
           stop();
           update(null);
+          ended();
           return;
         }
         if (lastSequence !== undefined && event.sequence !== lastSequence + 1) {

@@ -1,4 +1,6 @@
 import { Link } from "react-router";
+import { useAuthSession } from "../lib/auth-session";
+import { MemberDashboard } from "../features/dashboard/MemberDashboard";
 import { Kicker } from "../components/Kicker";
 import { CreateRoomCard } from "../features/dashboard/CreateRoomCard";
 import { JoinRoomCard } from "../features/dashboard/JoinRoomCard";
@@ -13,6 +15,11 @@ import {
 import { StatsSummary } from "../features/dashboard/StatsSummary";
 
 export function DashboardPage() {
+  const auth = useAuthSession();
+  return auth ? <MemberDashboard key={auth.userId} auth={auth} /> : <DashboardPreview />;
+}
+
+function DashboardPreview() {
   return (
     <div className="grid gap-5 pt-10 pb-14 sm:pt-13.5 sm:pb-21.25">
       <header className="mb-3 flex flex-col items-start gap-3 sm:flex-row sm:items-end sm:justify-between">

@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { Link, useParams } from "react-router";
+import { Link, Navigate, useParams } from "react-router";
+import { useAuthSession } from "../lib/auth-session";
 import { Kicker } from "../components/Kicker";
 import { ResultView } from "../features/results/ResultView";
 import { ScenarioSwitcher } from "../features/results/ScenarioSwitcher";
@@ -26,6 +27,9 @@ function stateHeadline(state: string, incompleteCapture: boolean | undefined): s
 
 export function ResultsPage() {
   const { sessionId = "" } = useParams();
+  const auth = useAuthSession();
+  // Signed-in members get their official result; the sample preview is only for visitors.
+  if (auth) return <Navigate to={`/sessions/${encodeURIComponent(sessionId)}/result`} replace />;
   return <ResultsPreview key={sessionId} initialScenario={sampleScenarioForSession(sessionId)} />;
 }
 
