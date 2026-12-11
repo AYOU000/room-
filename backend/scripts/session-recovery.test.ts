@@ -185,7 +185,7 @@ describe('finish, media shutdown and M4 hand-off', () => {
     expect(w.submit).toHaveBeenCalledTimes(1);
     expect(w.session).toMatchObject({ state: 'ENDED', endReason: 'USER_END', mediaClosed: false });
     w.spies[0]!.mockImplementation(async () => [] as never);
-    remove.mockImplementation(async () => {});
+    remove.mockImplementation((async () => {}) as never);
     await w.runtime.tick();
     expect(w.session.mediaClosed).toBe(true);
   });
