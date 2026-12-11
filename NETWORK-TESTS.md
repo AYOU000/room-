@@ -76,13 +76,13 @@ For each run record: date, build commit, host/region, browsers + versions, netwo
 ## 5. Implemented since the first draft
 
 - **Live room (M3):** `/room/:roomId` is now `DebateRoomPage` backed by the server (HTTP snapshot + `/api/events`). The sample UI moved to `/room/preview`. Timer = `endsAt - serverTime` advanced by `performance.now()` (wall-clock changes cannot extend it). Lobby navigates both members to the room when the server reports `active`. Mic denial, device list/change, mute, reconnecting banner, opponent-drop banner, end-confirmation, terminal states and evaluation status are wired.
-- **Transcript relay (M4 contract, PROPOSED):** event `transcript.revision` with payload `{segment_id, revision, participant_id|null, start_ms, end_ms, text, is_final}` (`backend/src/room-contracts.ts`). Trusted in-process entry points `publishTranscript(id, segment)` and `setEvaluationStatus(id, next)` on the session runtime; duplicates, stale revisions and anything after `is_final` are dropped before sequencing; unknown speakers rejected; the in-memory relay buffer (max 2000 segments) is replayed to a socket on (re)subscribe and discarded when the session leaves ACTIVE. The frontend keeps one row per `segment_id` (highest revision wins).
+- **Transcript:** the live room embeds Member 4's `LiveTranscript` panel (`transcript.segment` events + snapshot reconciliation). M2's earlier `transcript.revision` proposal was dropped after Member 4's implementation landed.
 - **Latency probe:** open the room with `?stats=1` to sample receiver-side WebRTC stats every second (RTT, jitter-buffer delay, loss, ICE candidate type), see p50/p95 and download JSON. One-way = RTT/2 + jitter buffer + 30 ms: an estimate, not mouth-to-ear.
 - `infra/livekit/livekit.production.example.yaml`: remote ICE + TURN template.
 
 ## 6. Still open (cannot be closed from code)
 
 - **L1–L10 and the p95 <400 ms measurement** need two real networks, a public LiveKit host and TURN-TLS from M5. Run them with `?stats=1`, attach the JSON and fill in section 4.
-- **M4** must confirm the `transcript.revision` shape and call `publishTranscript`/`setEvaluationStatus` (and `registerEvaluationAdapter()` so finalization stops forcing `unavailable`). No ASR→LiveKit bridge exists in this repo.
+- **M4 live checks:** real WhisperLiveKit attribution on two tracks and DeepSeek evaluation are Member 4's acceptance gates (see MEMBER-4 reports).
 - **Auth:** the room page uses the existing bearer session (`useAuthSession`); registration/login is M1's.
 - Unverified against a real LiveKit/Postgres/browser: everything above is unit/mocked-tested only.

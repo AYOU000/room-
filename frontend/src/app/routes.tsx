@@ -20,12 +20,6 @@ export const routes: RouteObject[] = [
   {
     element: <AppShell />,
     children: [
-      { index: true, element: <HomePage /> },
-      { path: "lobby", element: <LobbyPage /> },
-      { path: "dashboard", element: <DashboardPage /> },
-      { path: "room/preview", element: <DebateRoomPreviewPage /> },
-      { path: "room/:roomId", element: <DebateRoomPage /> },
-      { path: "*", element: <NotFoundPage /> },
       { index: true, element: guard(<HomePage />) },
       { path: "login", element: guard(<LoginPage />) },
       { path: "account", element: guard(<LoginPage />) },
@@ -33,7 +27,8 @@ export const routes: RouteObject[] = [
       { path: "lobby/preview", element: guard(<LobbyPreviewPage />) },
       { path: "dashboard", element: guard(<DashboardPage />) },
       { path: "history", element: guard(<HistoryPage />) },
-      { path: "room/:sessionId", element: guard(<DebateRoomPage />) },
+      { path: "room/preview", element: guard(<DebateRoomPreviewPage />) },
+      { path: "room/:roomId", element: guard(<DebateRoomPage />) },
       { path: "sessions/:sessionId/result", element: guard(<EvaluationPage />) },
       { path: "results/:sessionId", element: guard(<ResultsPage />) },
       { path: "*", element: guard(<NotFoundPage />) },
