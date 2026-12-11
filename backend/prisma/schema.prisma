@@ -117,10 +117,10 @@ model DebateSession {
   eventSequence       Int               @default(0)
   mediaClosed         Boolean           @default(false)
   mediaGrantExpiresAt DateTime?
-  captureComplete    Boolean           @default(false)
-  finalizationTriggeredAt DateTime?
-  finalizationAttempts    Int       @default(0)
-  createdAt          DateTime          @default(now())
+  captureComplete     Boolean           @default(false)
+  finalizationTriggeredAt DateTime?     // unused since Member 4's durable evaluation claim; may be dropped later
+  finalizationAttempts    Int           @default(0)
+  createdAt           DateTime          @default(now())
 
   room         Room                 @relation(fields: [roomId], references: [id], onDelete: Cascade)
   participants SessionParticipant[]
