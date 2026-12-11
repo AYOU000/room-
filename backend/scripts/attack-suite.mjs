@@ -139,6 +139,12 @@ check('nonmember history does not list the room', history.status === 200 && !his
 const guestCancel = await call(`/api/rooms/${roomId}/cancel`, { method: 'POST', token: alice.token, body: {} });
 check('only the creator can cancel', denied(guestCancel.status), guestCancel.status);
 
+// Admission race (AT-02): three people use one invite at the same moment
+const racers = [await register('race1'), await register('race2'), await register('race3')];
+const contested = await call('/api/rooms', { method: 'POST', token: bob.token, body: { title: 'Contested room', durationSeconds: 120 } });
+const results = await Promise.all(racers.map(r => call('/api/rooms/join', { method: 'POST', token: r.token, body: { inviteCode: contested.json.inviteCode } })));
+check('concurrent joins admit exactly one more participant', results.filter(r => r.status === 200).length === 1, results.map(r => r.status).join(','));
+
 // Event socket (INT-01..03)
 const subscribe = (user, id = sessionId) => JSON.stringify({ authorization: `Bearer ${user.token}`, session_id: id });
 const member = await socket(subscribe(bob));
