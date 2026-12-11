@@ -8,14 +8,14 @@ import { EndDebateDialog } from "../features/debate-room/EndDebateDialog";
 import { MicControls } from "../features/debate-room/MicControls";
 import { RoomBanner } from "../features/debate-room/RoomBanner";
 import { SpeakerCard } from "../features/debate-room/SpeakerCard";
-import { TranscriptPanel } from "../features/debate-room/TranscriptPanel";
-import type { RoomParticipant, TranscriptSegment } from "../features/debate-room/types";
+import { LiveTranscript } from "../features/debate-room/LiveTranscriptPanel";
+import { removeSessionTranscript } from "../features/debate-room/transcriptCache";
+import type { RoomParticipant } from "../features/debate-room/types";
 import { useServerCountdown } from "../features/debate-room/useServerCountdown";
 import { startAudioStats, summarize, type AudioSample } from "../lib/audio-stats";
 import { useAuthSession, type AuthSession } from "../lib/auth-session";
 import { roomRequest, type RoomSnapshot } from "../lib/room-api";
 import { subscribeSession } from "../lib/session-events";
-import { applyRevision } from "../lib/transcript";
 import { useDiscussionAudio } from "../lib/useDiscussionAudio";
 
 const evaluationText: Record<string, string> = {
@@ -35,7 +35,6 @@ export function DebateRoomPage() {
 
 function LiveRoom({ auth, roomId }: { auth: AuthSession; roomId: string }) {
   const [room, setRoom] = useState<RoomSnapshot | null>(null);
-  const [segments, setSegments] = useState<TranscriptSegment[]>([]);
   const [error, setError] = useState("");
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [ending, setEnding] = useState(false);
@@ -59,14 +58,13 @@ function LiveRoom({ auth, roomId }: { auth: AuthSession; roomId: string }) {
     };
     void refresh();
     return () => { stopped = true; controller.abort(); clearTimeout(timer); };
-  }, [roomId, auth.accessToken]);
+  }, [roomId]); // eslint-disable-line react-hooks/exhaustive-deps -- requests read the newest token
 
   const sessionId = room?.session.id;
   useEffect(() => {
     if (!sessionId) return;
-    return subscribeSession(sessionId, auth.accessToken, snapshot => { if (snapshot.room.id === roomId) apply(snapshot); },
-      revision => setSegments(current => applyRevision(current, revision)));
-  }, [sessionId, roomId, auth.accessToken]);
+    return subscribeSession(sessionId, auth.accessToken, snapshot => { if (snapshot.room.id === roomId) apply(snapshot); });
+  }, [sessionId, roomId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const state = room?.session.state;
   const active = state === "active";
@@ -80,8 +78,13 @@ function LiveRoom({ auth, roomId }: { auth: AuthSession; roomId: string }) {
     if (!active && audio.enabled) audio.stop();
   }, [active]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Transcripts are ephemeral: drop them as soon as the session leaves ACTIVE (FR-17).
-  useEffect(() => { if (state && state !== "active") { setSegments([]); setConfirmOpen(false); } }, [state]);
+  // The live transcript (Member 4's panel) clears itself when the session leaves ACTIVE (FR-17).
+  useEffect(() => { if (state && state !== "active") setConfirmOpen(false); }, [state]);
+
+  // FR-17: any sign that the debate is over deletes the cached text.
+  useEffect(() => {
+    if (sessionId && state && state !== "active" && state !== "waiting") removeSessionTranscript(sessionId);
+  }, [sessionId, state]);
 
   const remainingMs = useServerCountdown(room?.session.endsAt, room?.session.serverTime);
 
@@ -92,7 +95,8 @@ function LiveRoom({ auth, roomId }: { auth: AuthSession; roomId: string }) {
   if (state === "finishing" || state === "ended") {
     return (
       <div className="grid gap-4 pt-8">
-        <DebateEnded reason={room.session.endReason ?? "user_end"} topic={topic} sessionId={room.session.id} />        <p role="status" className="text-center text-sm text-muted">{state === "finishing" ? "Closing the session…" : evaluationText[room.session.evaluationStatus] ?? ""}</p>
+        <DebateEnded reason={room.session.endReason ?? "user_end"} topic={topic} sessionId={room.session.id} />
+        <p role="status" className="text-center text-sm text-muted">{state === "finishing" ? "Closing the session…" : evaluationText[room.session.evaluationStatus] ?? ""}</p>
       </div>
     );
   }
@@ -162,7 +166,8 @@ function LiveRoom({ auth, roomId }: { auth: AuthSession; roomId: string }) {
           <div ref={audio.audio} />
           <StatsProbe room={audio.room} />
         </div>
-        <TranscriptPanel segments={segments} participants={participants} degraded={false} />
+        <LiveTranscript sessionId={room.session.id} accessToken={auth.accessToken} participants={participants}
+          endsAt={room.session.endsAt} serverTime={room.session.serverTime} />
       </div>
 
       <EndDebateDialog open={confirmOpen && !ending} onCancel={() => setConfirmOpen(false)} onConfirm={() => void finish()} />

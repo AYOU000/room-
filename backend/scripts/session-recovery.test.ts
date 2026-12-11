@@ -7,9 +7,11 @@ import { sessionRuntime } from '../src/session-runtime.js';
 import type { PrismaRoomLifecycleService } from '../src/room-lifecycle.js';
 import { loadSecurityConfig } from '../src/security-config.js';
 import { createApp } from '../src/app.js';
+import { EvaluationWorker } from '../src/evaluation-worker.js';
+import { PrismaEvaluationStore } from '../src/evaluation-store.js';
 
 // Synthetic, in-memory world: a stateful fake database + service + LiveKit. Exercises the reconnect
-// controller, shutdown and finalization policy. It is NOT evidence of real LiveKit/Postgres behaviour.
+// controller, media shutdown and the hand-off to M4's evaluation worker (whose own claim/once-only behaviour is covered by evaluation tests). It is NOT evidence of real LiveKit/Postgres behaviour.
 const SID = '54697904-eca1-41f5-956c-8a50a41fdba2';
 const FIRST = '0b9a3a52-4a3c-4e43-9a8e-6a8f2d5f6a01';
 const SECOND = '1c8b4b63-5b4d-4f54-8b9f-7b9f3e6f7b02';
@@ -39,7 +41,7 @@ function world(opts: { state?: string; endedAt?: Date | null } = {}) {
   const session: Row = {
     id: SID, roomId: SID, state: opts.state ?? 'ACTIVE', endReason: null, startedAt: T0, endsAt: new Date(T0.getTime() + 600_000),
     endedAt: opts.endedAt ?? null, evaluationStatus: 'PENDING', captureComplete: false, finalizationTriggeredAt: null,
-    finalizationAttempts: 0, mediaClosed: false, mediaGrantExpiresAt: null, eventSequence: 0, participants,
+    topicSnapshot: 'Synthetic topic', finalizationAttempts: 0, mediaClosed: false, mediaGrantExpiresAt: null, eventSequence: 0, participants,
     room: { creatorId: FIRST, inviteExpiresAt: new Date(T0.getTime() + 86_400_000) },
   };
   participants.forEach(p => { p.session = session; });
@@ -87,13 +89,15 @@ function world(opts: { state?: string; endedAt?: Date | null } = {}) {
   // Fake LiveKit
   let live: string[] = [FIRST, SECOND];
   const calls = { removed: [] as string[], revoked: [] as string[], deleted: 0 };
+  vi.spyOn(PrismaEvaluationStore.prototype, 'reconcile').mockResolvedValue(undefined as never);
+  const submit = vi.spyOn(EvaluationWorker.prototype, 'submit').mockResolvedValue(undefined as never);
   const spies = [
     vi.spyOn(RoomServiceClient.prototype, 'listParticipants').mockImplementation(async () => live.map(identity => ({ identity, tracks: [] })) as never),
     vi.spyOn(RoomServiceClient.prototype, 'updateParticipant').mockImplementation(async (_r: string, identity: string, _m?: unknown, perm?: { canPublish?: boolean }) => { if (perm?.canPublish === false) calls.revoked.push(identity); return {} as never; }),
     vi.spyOn(RoomServiceClient.prototype, 'removeParticipant').mockImplementation(async (_r: string, identity: string) => { calls.removed.push(identity); live = live.filter(x => x !== identity); return {} as never; }),
     vi.spyOn(RoomServiceClient.prototype, 'deleteRoom').mockImplementation(async () => { calls.deleted++; live = []; }),
   ];
-  return { runtime, session, participants, calls, config, setLive: (v: string[]) => { live = v; }, getLive: () => live, spies, seen };
+  return { runtime, session, participants, calls, config, submit, setLive: (v: string[]) => { live = v; }, getLive: () => live, spies, seen };
 }
 
 const at = (ms: number) => vi.setSystemTime(new Date(T0.getTime() + ms));
@@ -119,11 +123,12 @@ describe('reconnect controller and 60 s grace', () => {
 
   it('ends as interrupted (disconnect) when the grace expires, and a late return cannot resurrect it', async () => {
     const w = world();
+    w.session.mediaGrantExpiresAt = new Date(T0.getTime() + 300_000); // grant issued before the disconnect
     w.setLive([SECOND]);
     await w.runtime.tick();
     at(60_500);
     await w.runtime.tick();
-    expect(w.session).toMatchObject({ state: 'FINISHING', endReason: 'DISCONNECT' });
+    expect(w.session).toMatchObject({ state: 'ENDED', endReason: 'DISCONNECT' });
     at(61_000); w.setLive([FIRST, SECOND]); // player shows up after expiry
     await w.runtime.tick();
     expect(w.session.state).not.toBe('ACTIVE');
@@ -137,19 +142,31 @@ describe('reconnect controller and 60 s grace', () => {
   });
 });
 
-describe('finish, media shutdown and finalization', () => {
+describe('finish, media shutdown and M4 hand-off', () => {
   const finish = (w: ReturnType<typeof world>, now = 0) => Object.assign(w.session, { state: 'FINISHING', endReason: 'USER_END', endedAt: new Date(T0.getTime() + now) });
 
-  it('revokes publication, removes every human and deletes the room; a re-created connection is removed again', async () => {
+  it('closeHumans revokes and removes both humans immediately but leaves the ASR identity for its drain', async () => {
+    const w = world();
+    w.setLive([FIRST, SECOND, `asr_${SID}`]);
+    await w.runtime.closeHumans(SID);
+    expect(w.calls.revoked.sort()).toEqual([FIRST, SECOND].sort());
+    expect(w.calls.removed.sort()).toEqual([FIRST, SECOND].sort());
+    expect(w.getLive()).toEqual([`asr_${SID}`]);
+    await w.runtime.closeHumans(SID); // idempotent
+    expect(w.calls.removed).toHaveLength(2);
+  });
+
+  it('a finishing session loses all media, is handed to M4 and ends; a pre-end grant cannot bring a human back', async () => {
     const w = world();
     w.setLive([FIRST, SECOND, `asr_${SID}`]);
     finish(w);
     w.session.mediaGrantExpiresAt = new Date(T0.getTime() + 300_000); // an already-issued grant is still valid
     await w.runtime.tick();
-    expect(w.calls.revoked.sort()).toEqual([FIRST, SECOND, `asr_${SID}`].sort());
-    expect(w.calls.removed).toEqual(expect.arrayContaining([FIRST, SECOND]));
+    expect(w.session.state).toBe('ENDED');
     expect(w.calls.deleted).toBeGreaterThan(0);
     expect(w.getLive()).toEqual([]);
+    expect(w.submit).toHaveBeenCalledTimes(1);
+    expect(w.submit.mock.calls[0]![0]).toMatchObject({ sessionId: SID, members: [FIRST, SECOND] });
     w.setLive([FIRST]); at(2_000); // token issued before the end re-creates the room
     await w.runtime.tick();
     expect(w.getLive()).toEqual([]);
@@ -159,91 +176,83 @@ describe('finish, media shutdown and finalization', () => {
     expect(w.session.mediaClosed).toBe(true);
   });
 
-  it('waits for the ASR drain, then triggers M4 exactly once and ends independently of evaluation', async () => {
+  it('a LiveKit outage while finishing still hands over to evaluation and retries the media shutdown', async () => {
     const w = world();
-    const finalizer = vi.fn(async () => {});
-    w.runtime.registerFinalizer(finalizer);
     finish(w);
-    for (const ms of [0, 1_000, 4_000]) { at(ms); await w.runtime.tick(); }
-    expect(finalizer).not.toHaveBeenCalled();
-    expect(w.session.state).toBe('FINISHING');
-    at(5_100);
-    await Promise.all([w.runtime.tick(), w.runtime.finalize(SID, new Date()), w.runtime.finalize(SID, new Date())]);
-    await w.runtime.tick(); await w.runtime.tick();
-    expect(finalizer).toHaveBeenCalledTimes(1);
-    expect(finalizer).toHaveBeenCalledWith(expect.objectContaining({ sessionId: SID, endReason: 'user_end', participants: [{ participantId: FIRST, slot: 1 }, { participantId: SECOND, slot: 2 }] }));
-    expect(w.session.state).toBe('ENDED');
-    expect(w.session.evaluationStatus).toBe('PENDING'); // M4 owns the later status; ENDED did not wait for it
+    w.spies[0]!.mockRejectedValue(new Error('livekit unreachable'));
+    const remove = w.spies[3]!.mockRejectedValue(new Error('livekit unreachable'));
+    await w.runtime.tick();
+    expect(w.submit).toHaveBeenCalledTimes(1);
+    expect(w.session).toMatchObject({ state: 'ENDED', endReason: 'USER_END', mediaClosed: false });
+    w.spies[0]!.mockImplementation(async () => [] as never);
+    remove.mockImplementation((async () => {}) as never);
+    await w.runtime.tick();
+    expect(w.session.mediaClosed).toBe(true);
   });
 
-  it('finalizes early when M4 reports capture complete', async () => {
+  it('does not re-submit evaluation once it is no longer pending', async () => {
     const w = world();
-    const finalizer = vi.fn(async () => {});
-    w.runtime.registerFinalizer(finalizer);
     finish(w);
+    w.session.evaluationStatus = 'COMPLETED';
     await w.runtime.tick();
-    expect(finalizer).not.toHaveBeenCalled();
-    await w.runtime.markCaptureComplete(SID);
-    await w.runtime.tick();
-    expect(finalizer).toHaveBeenCalledTimes(1);
+    expect(w.submit).not.toHaveBeenCalled();
     expect(w.session.state).toBe('ENDED');
   });
 
-  it('accepts final ASR segments only inside the bounded drain', async () => {
+  it('a repeated finish leaves one terminal session; later ticks never reopen it', async () => {
     const w = world();
     finish(w);
-    const seg = { segment_id: 's1', revision: 1, participant_id: FIRST, start_ms: 0, end_ms: 10, text: 'tail', is_final: true };
-    at(4_000);
-    // Prisma include participants: the fake returns the same row object.
-    expect(await w.runtime.publishTranscript(SID, seg)).toBe(true);
-    at(5_100);
-    await expect(w.runtime.publishTranscript(SID, { ...seg, segment_id: 's2' })).rejects.toMatchObject({ code: 'STATE_CONFLICT' });
-  });
-
-  it('retries a failed hook, and still ends the debate with evaluation failed after three failures', async () => {
-    const flaky = world();
-    const hook = vi.fn().mockRejectedValueOnce(new Error('down')).mockResolvedValue(undefined);
-    flaky.runtime.registerFinalizer(hook);
-    finish(flaky); flaky.runtime.markCaptureComplete(SID); await flaky.runtime.markCaptureComplete(SID);
-    await flaky.runtime.tick(); expect(flaky.session.state).toBe('FINISHING');
-    await flaky.runtime.tick(); await flaky.runtime.tick();
-    expect(hook).toHaveBeenCalledTimes(2);
-    expect(flaky.session).toMatchObject({ state: 'ENDED', evaluationStatus: 'PENDING' });
-
-    const dead = world();
-    const failing = vi.fn().mockRejectedValue(new Error('down'));
-    dead.runtime.registerFinalizer(failing);
-    finish(dead); await dead.runtime.markCaptureComplete(SID);
-    for (let i = 0; i < 5; i++) await dead.runtime.tick();
-    expect(failing).toHaveBeenCalledTimes(3);
-    expect(dead.session).toMatchObject({ state: 'ENDED', evaluationStatus: 'FAILED' });
-  });
-
-  it('marks evaluation unavailable when no M4 adapter is registered', async () => {
-    const w = world();
-    finish(w); await w.runtime.markCaptureComplete(SID);
-    await w.runtime.tick();
-    expect(w.session).toMatchObject({ state: 'ENDED', evaluationStatus: 'UNAVAILABLE' });
-  });
-
-  it('a repeated finish produces one terminal session and one trigger', async () => {
-    const w = world();
-    const finalizer = vi.fn(async () => {});
-    w.runtime.registerFinalizer(finalizer);
-    finish(w);
-    finish(w, 0); // repeated finish on an already-terminal session changes nothing
-    await w.runtime.markCaptureComplete(SID);
+    finish(w, 0);
     for (let i = 0; i < 4; i++) await w.runtime.tick();
-    expect(finalizer).toHaveBeenCalledTimes(1);
     expect(w.session.state).toBe('ENDED');
+    expect(w.session.endReason).toBe('USER_END');
   });
 
   it('an expired timer ends the debate and closes media in the same pass', async () => {
     const w = world();
     at(601_000);
     await w.runtime.tick();
-    expect(w.session).toMatchObject({ state: 'FINISHING', endReason: 'TIMER' });
+    expect(w.session).toMatchObject({ state: 'ENDED', endReason: 'TIMER' });
     expect(w.getLive()).toEqual([]);
+  });
+});
+
+describe('failure paths (M2-W5)', () => {
+  const failing = (w: ReturnType<typeof world>) => w.spies[0]!.mockRejectedValue(new Error('livekit unreachable'));
+
+  it('survives a short LiveKit blip and resets the failure count on success', async () => {
+    const w = world();
+    const list = w.spies[0]!;
+    for (let round = 0; round < 2; round++) {
+      failing(w);
+      for (let i = 0; i < 4; i++) await w.runtime.tick();
+      list.mockImplementation(async () => [FIRST, SECOND].map(identity => ({ identity, tracks: [] })) as never);
+      await w.runtime.tick();
+    }
+    expect(w.session.state).toBe('ACTIVE');
+  });
+
+  it('interrupts the debate when LiveKit stays unreachable', async () => {
+    const w = world();
+    failing(w);
+    for (let i = 0; i < 4; i++) await w.runtime.tick();
+    expect(w.session.state).toBe('ACTIVE');
+    await w.runtime.tick();
+    expect(w.session.endReason).toBe('SERVICE_FAILURE');
+    expect(w.session.state).not.toBe('ACTIVE');
+  });
+
+  it('a join webhook arriving after the grace expired ends the debate instead of clearing the deadline', async () => {
+    const w = world();
+    w.participants[0].audioConnected = false;
+    w.participants[0].disconnectDeadline = new Date(T0.getTime() + 60_000);
+    at(61_000);
+    const body = JSON.stringify({ id: 'late', event: 'participant_joined', createdAt: Math.floor(Date.now() / 1000) + 1,
+      room: { name: `room_${SID}` }, participant: { identity: FIRST } });
+    const token = new AccessToken(KEY, SECRET);
+    token.sha256 = createHash('sha256').update(body).digest('base64');
+    await w.runtime.handleWebhook(body, await token.toJwt());
+    expect(w.session).toMatchObject({ state: 'FINISHING', endReason: 'DISCONNECT' });
   });
 });
 

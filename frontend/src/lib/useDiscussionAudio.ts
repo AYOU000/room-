@@ -92,7 +92,8 @@ export function useDiscussionAudio({ token, sessionId, active, opponentId, autoR
       lk.removeAllListeners(); void lk.disconnect(); audio.current?.replaceChildren();
       setRoom(null); setMuted(false); setSpeaking([]);
     };
-  }, [enabled, attempt, active, token, sessionId, device, opponentId, autoReconnect]);
+    // `token` is deliberately omitted: renewing it every few minutes must not drop the call.
+  }, [enabled, attempt, active, sessionId, device, opponentId, autoReconnect]); // eslint-disable-line react-hooks/exhaustive-deps
   async function toggleMute() {
     const track = microphone.current;
     if (!track) return;

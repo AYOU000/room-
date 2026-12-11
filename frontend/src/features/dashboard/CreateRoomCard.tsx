@@ -1,4 +1,5 @@
 import { useId, useState, type FormEvent } from "react";
+import { Link } from "react-router";
 import { Button } from "../../components/Button";
 import { CharCount, TextAreaField, TextField } from "../../components/Field";
 import { Kicker } from "../../components/Kicker";
@@ -45,6 +46,11 @@ function InviteReady({ result, onReset }: { result: CreateRoomResult; onReset: (
           Share it with your opponent. It expires in 24 hours or when the room closes.
         </p>
       </div>
+      {result.roomId && (
+        <Link to={`/lobby?room=${encodeURIComponent(result.roomId)}`} className="text-xs font-bold underline underline-offset-2">
+          Open your waiting room
+        </Link>
+      )}
       <div className="flex flex-wrap gap-2.5">
         <Button variant="accent" className="flex-1" onClick={() => void copy()}>
           Copy code

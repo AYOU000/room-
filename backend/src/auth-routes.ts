@@ -1,4 +1,4 @@
-﻿import crypto from "node:crypto";
+import crypto from "node:crypto";
 import { Router, type Request, type RequestHandler, type Response } from "express";
 import { z } from "zod";
 import { AppError } from "./security-errors.js";
@@ -119,9 +119,25 @@ export function createAuthRouter(options: {
     }
   });
 
+  // SRS SEC-06: five failed logins per account per 15 minutes. Only failures count; success clears the account.
+  const failures = new Map<string, { count: number; expires: number }>();
+  const LOCK_MS = 15 * 60_000;
+
   router.post("/api/auth/login", validateBody(loginSchema), async (req, res, next) => {
     try {
+      const email = (req.body as { email: string }).email;
+      const time = Date.now();
+      for (const [key, value] of failures) if (value.expires <= time) failures.delete(key);
+      const entry = failures.get(email) ?? { count: 0, expires: time + LOCK_MS };
+      if (entry.count >= 5) {
+        res.setHeader("Retry-After", String(Math.ceil((entry.expires - time) / 1000)));
+        throw new AppError(429, "RATE_LIMITED");
+      }
+      // Reserve the attempt before the slow hash so parallel guesses cannot all slip through.
+      entry.count += 1;
+      if (failures.size < 10_000 || failures.has(email)) failures.set(email, entry);
       const result = await authService.login(req.body);
+      failures.delete(email);
       const csrfToken = generateCsrfToken();
       setSessionCookies(res, result.refreshToken, result.refreshExpiresAt, csrfToken, secureCookies);
       res.status(200).json({

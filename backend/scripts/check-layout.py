@@ -6,7 +6,7 @@ import re
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[2]
-baseline = sys.argv[1] if len(sys.argv) > 1 else '2d25d68f1a94efd12cc9c0abb2c87f939ac9aa10'
+baseline = sys.argv[1] if len(sys.argv) > 1 else '7a86781d91fbc89df25bda43ec1fbe8622ba76ea'
 
 
 def git(*args):

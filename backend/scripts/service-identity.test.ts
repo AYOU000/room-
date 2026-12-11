@@ -10,7 +10,7 @@ describe('service identity isolation', () => {
   const id = '54697904-eca1-41f5-956c-8a50a41fdba2';
   const participants = [{ userId: 'first', slot: 1 }, { userId: 'second', slot: 2 }];
   function fixture() {
-    const row = { id, state: 'ACTIVE', roomId: id, participants };
+    const row = { id, state: 'ACTIVE', roomId: id, endsAt: new Date(Date.now() + 600_000), participants };
     const create = vi.fn();
     const tx = {
       $queryRaw: vi.fn(),

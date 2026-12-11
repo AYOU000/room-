@@ -65,19 +65,14 @@ describe("subscribeSession replay/reorder/outage", () => {
     expect(apply.mock.calls.map(c => c[0].marker)).toEqual([7, 8]);
   });
 
-  it("delivers valid transcript revisions and shares the sequence floor with state", () => {
-    const apply = vi.fn(); const onTranscript = vi.fn();
-    subscribeSession(ID, "t", apply, onTranscript);
+  it("ignores transcript segments (consumed elsewhere) without disturbing the state sequence", () => {
+    const apply = vi.fn();
+    subscribeSession(ID, "t", apply);
     const s = FakeSocket.all[0];
-    const rev = (sequence: number, payload: unknown) => JSON.stringify({ session_id: ID, type: "transcript.revision", sequence, payload });
-    const seg = { segment_id: "seg-1", revision: 1, participant_id: null, start_ms: 0, end_ms: 10, text: "hi", is_final: false };
-    s.onmessage!({ data: rev(1, seg) });
-    s.onmessage!({ data: rev(1, seg) });                       // duplicate sequence
-    s.onmessage!({ data: rev(2, { ...seg, segment_id: "../x" }) }); // invalid payload
+    s.onmessage!({ data: frame(1) });
+    s.onmessage!({ data: JSON.stringify({ session_id: ID, type: "transcript.segment", sequence: 2, payload: {} }) });
     s.onmessage!({ data: frame(3) });
-    s.onmessage!({ data: rev(2, seg) });                       // late
-    expect(onTranscript).toHaveBeenCalledTimes(1);
-    expect(apply).toHaveBeenCalledTimes(1);
+    expect(apply.mock.calls.map(c => c[0].marker)).toEqual([1, 3]);
   });
 
   it("stops everything after unsubscribe", () => {

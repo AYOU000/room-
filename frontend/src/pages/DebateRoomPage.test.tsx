@@ -1,9 +1,13 @@
-import { act, screen, within } from "@testing-library/react";
+import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createLocalAudioTrack } from "livekit-client";
 import { setAuthSession } from "../lib/auth-session";
 import { renderRoute } from "../test/render";
+
+vi.mock("../features/debate-room/LiveTranscriptPanel", () => ({
+  LiveTranscript: ({ sessionId }: { sessionId: string }) => <section aria-label="Live transcript">transcript for {sessionId}</section>,
+}));
 
 vi.mock("livekit-client", () => {
   class Room {
@@ -66,25 +70,12 @@ describe("DebateRoomPage (live)", () => {
   });
   afterEach(() => { setAuthSession(null); vi.unstubAllGlobals(); });
 
-  it("shows the server-owned timer, joins audio and renders transcript revisions without duplicates", async () => {
+  it("shows the server-owned timer, joins audio and embeds the live transcript for the session", async () => {
     renderRoute("/room/room-1");
     expect(await screen.findByRole("heading", { level: 1, name: /synthetic topic/i })).toBeInTheDocument();
     await vi.waitFor(() => expect(screen.getByRole("timer")).toHaveTextContent("05:00"));
     await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining("/sessions/session-1/media-token"), expect.anything()));
-
-    const socket = FakeSocket.all[0]!;
-    const rev = (sequence: number, revision: number, text: string) => act(() => socket.onmessage!({ data: JSON.stringify({
-      session_id: "session-1", type: "transcript.revision", sequence,
-      payload: { segment_id: "s1", revision, participant_id: "guest", start_ms: 0, end_ms: 800, text, is_final: false } }) }));
-    rev(1, 1, "hello");
-    rev(2, 2, "hello there");
-    rev(3, 2, "hello there"); // replayed on reconnect
-    rev(4, 1, "hello");       // late
-    const transcript = screen.getByRole("region", { name: /live transcript/i });
-    // Interim text renders with a trailing ellipsis; exactly one row, showing the newest revision.
-    expect(within(transcript).getAllByText("hello there…")).toHaveLength(1);
-    expect(within(transcript).queryByText("hello…")).toBeNull();
-    expect(within(transcript).getAllByRole("listitem")).toHaveLength(1);
+    expect(screen.getByRole("region", { name: /live transcript/i })).toHaveTextContent("session-1");
   });
 
   it("warns when the opponent drops and the timer keeps running", async () => {
@@ -101,7 +92,6 @@ describe("DebateRoomPage (live)", () => {
     expect(await screen.findByRole("heading", { name: /debate ended/i })).toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining("/sessions/session-1/finish"), expect.objectContaining({ method: "POST" }));
     expect(screen.getByText("Evaluation pending.")).toBeInTheDocument();
-    expect(screen.queryByRole("region", { name: /live transcript/i })).toBeNull();
   });
 
   it("explains a blocked microphone and offers retry", async () => {

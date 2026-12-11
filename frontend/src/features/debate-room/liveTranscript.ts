@@ -1,4 +1,5 @@
 import { API_URL } from '../../lib/config';
+import { freshToken } from '../../lib/auth-session';
 import { roomRequest, RoomApiError } from '../../lib/room-api';
 import type { TranscriptSegment } from './types';
 
@@ -45,7 +46,8 @@ function displaySegments(values: Iterable<TranscriptSegment>): TranscriptSegment
 }
 
 /** Attaches the transcript panel to authenticated room events. All text is held in memory. */
-export function subscribeTranscript(sessionId: string, accessToken: string, update: (view: View | null) => void) {
+export function subscribeTranscript(sessionId: string, accessToken: string, update: (view: View | null) => void,
+    ended: () => void = () => {}) {
   const url = new URL(`${API_URL}/api/events`, window.location.href);
   url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
   let socket: WebSocket | undefined;
@@ -55,6 +57,7 @@ export function subscribeTranscript(sessionId: string, accessToken: string, upda
   let stopped = false;
   let suspended = false;
   let backoffMs = 500;
+  let sent = accessToken;
 
   function clear() {
     clearConnection?.();
@@ -139,6 +142,7 @@ export function subscribeTranscript(sessionId: string, accessToken: string, upda
         if (error instanceof RoomApiError && [401, 403, 404, 409].includes(error.status)) {
           stop();
           update(null);
+          ended();
         } else {
           resync();
         }
@@ -146,7 +150,9 @@ export function subscribeTranscript(sessionId: string, accessToken: string, upda
     }
 
     ws.onopen = () => {
-      if (current()) ws.send(JSON.stringify({ authorization: `Bearer ${accessToken}`, session_id: sessionId }));
+      if (!current()) return;
+      sent = freshToken(accessToken);
+      ws.send(JSON.stringify({ authorization: `Bearer ${sent}`, session_id: sessionId }));
     };
     ws.onmessage = ({ data }) => {
       if (!current()) return;
@@ -157,6 +163,7 @@ export function subscribeTranscript(sessionId: string, accessToken: string, upda
         if (event.type === 'session.state' && event.payload.session.state !== 'active') {
           stop();
           update(null);
+          ended();
           return;
         }
         if (lastSequence !== undefined && event.sequence !== lastSequence + 1) {
@@ -193,7 +200,7 @@ export function subscribeTranscript(sessionId: string, accessToken: string, upda
       discard();
       if (stopped || suspended || socket !== ws) return;
       update(null);
-      if (code === 1008) return;
+      if (code === 1008 && freshToken(accessToken) === sent) return; // refused, not merely expired
       retry = setTimeout(connect, backoffMs);
       backoffMs = Math.min(backoffMs * 2, 8000);
     };

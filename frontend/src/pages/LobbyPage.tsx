@@ -3,6 +3,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router';
 import { useAuthSession, type AuthSession } from '../lib/auth-session';
 import { roomRequest, type RoomSnapshot } from '../lib/room-api';
 import { LiveTranscript } from '../features/debate-room/LiveTranscriptPanel';
+import { removeSessionTranscript } from '../features/debate-room/transcriptCache';
 
 import { DiscussionAudio } from './DiscussionAudio';
 import { subscribeSession } from '../lib/session-events';
@@ -73,10 +74,12 @@ function SignedInLobby({auth}: {auth:AuthSession}) {
   };
   void refresh();
   return () => {stopped=true;controller.abort();clearTimeout(timer);};
- },[roomId,auth.accessToken]);
+ },[roomId]); // eslint-disable-line react-hooks/exhaustive-deps -- a renewed token must not reset consent or the invite code
  const sessionId = room?.session.id;
  const navigate = useNavigate();
  const liveState = room?.session.state;
+ // FR-17: any sign that the debate is over deletes the cached text.
+ useEffect(() => { if (sessionId && liveState && liveState !== 'active' && liveState !== 'waiting') removeSessionTranscript(sessionId); }, [sessionId, liveState]);
  // Hand both members to the live room as soon as the server reports the session active.
  useEffect(() => { if (liveState === 'active' && roomId) navigate(`/room/${encodeURIComponent(roomId)}`); }, [liveState, roomId, navigate]);
  useEffect(() => {
@@ -84,7 +87,7 @@ function SignedInLobby({auth}: {auth:AuthSession}) {
   return subscribeSession(sessionId, auth.accessToken, snapshot => {
    if (snapshot.room.id === roomId && !pending.current) apply(snapshot);
   });
- }, [sessionId, roomId, auth.accessToken]);
+ }, [sessionId, roomId]); // eslint-disable-line react-hooks/exhaustive-deps
  async function perform(task:()=>Promise<void>) {
   if (pending.current) return;
   pending.current=true; revision.current++; setBusy(true);setError('');
@@ -113,7 +116,7 @@ function SignedInLobby({auth}: {auth:AuthSession}) {
   }}>End discussion</button>
  </>}
  {room.session.state==='active' && <LiveTranscript key={'transcript-' + room.session.id}
-   sessionId={room.session.id} accessToken={auth.accessToken}
+   sessionId={room.session.id} accessToken={auth.accessToken} endsAt={room.session.endsAt} serverTime={room.session.serverTime}
    participants={room.participants.map(p => ({
      id: p.participantId, name: p.participantId === auth.userId ? 'Speaker' : 'Opponent',
      isYou: p.participantId === auth.userId, connection: p.connection === 'connected' ? 'connected' : 'disconnected',
@@ -122,7 +125,7 @@ function SignedInLobby({auth}: {auth:AuthSession}) {
  {room.session.state==='waiting' && <>
  {creator && <button disabled={busy || room.participants.length !== 2 || room.participants.some(p => !p.ready || p.connection !== 'connected')} onClick={() => void perform(async () => apply(await roomRequest<RoomSnapshot>(auth.accessToken,`/rooms/${room.room.id}/start`,'POST',{})))}>Start discussion</button>}
  {creator && <form className="space-y-3 border p-4" onSubmit={e=>{e.preventDefault();void perform(async()=>{apply(await roomRequest<RoomSnapshot>(auth.accessToken,`/rooms/${room.room.id}`,'PATCH',body()));setConsent(false);});}}><h3>Edit topic or duration</h3><button type="button" className="underline" onClick={()=>{setTopic(room.room.title);setDescription(room.room.description??'');setMinutes(room.room.durationSeconds/60);}}>Load current settings</button><fieldset disabled={busy}>{fields}<button className="border px-4 py-2">Save changes</button></fieldset></form>}
- <p>One timed discussion with both microphones available. AI feedback can be wrong. Transcripts are temporary; speech text may be processed by external transcription and AI services. With external scoring enabled, the selected provider receives speech text under its own retention policy. Scores, feedback, claim paraphrases and source citations remain in private history.</p>
+ <p>One timed discussion with both microphones available. AI feedback can be wrong. Transcripts are temporary; speech text may be processed by external transcription and AI services. With external scoring enabled, the selected provider receives speech text under its own retention policy. While a debate is live this browser keeps a temporary copy of the transcript; it is deleted when the debate ends or you sign out and expires 5 minutes after the end, but cannot be deleted while the browser is closed. Scores, feedback, claim paraphrases and source citations remain in private history.</p>
  {room.requiredConsentVersion === 'privacy-evidence-v2' && <p>For eligible factual claims, ROOM may send a fixed public search query and a reviewed publisher URL to DeepSeek. Search and Fetch receive no speech or account identifiers. The verified citation and access time appear in your private results.</p>}
  <label className="block"><input type="checkbox" checked={consent} onChange={e=>setConsent(e.target.checked)} disabled={busy}/> I have reviewed the topic, duration and processing notice and consent.</label>
  <button className="border px-4 py-2" disabled={busy||(!me?.ready&&!consent)} onClick={()=>void perform(async()=>apply(await roomRequest<RoomSnapshot>(auth.accessToken,`/rooms/${room.room.id}/ready`,'POST',{ready:!me?.ready,consentVersion:room.requiredConsentVersion ?? 'privacy-v1'})))}>{me?.ready?'Withdraw readiness':'Ready'}</button>

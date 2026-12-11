@@ -30,7 +30,7 @@ export type CreateRoomInput = {
   durationMinutes: number;
 };
 
-export type CreateRoomResult = { inviteCode: string; expiresAt: string };
+export type CreateRoomResult = { inviteCode: string; expiresAt: string; roomId?: string };
 
 export type JoinRoomResult =
   | { ok: true; roomId: string }

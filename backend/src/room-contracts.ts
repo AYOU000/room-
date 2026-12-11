@@ -11,22 +11,6 @@ export const roomSnapshotSchema = z.strictObject({
   session: z.strictObject({ id: uuidSchema, state: sessionStateSchema, evaluationStatus: evaluationStatusSchema, startedAt: timestamp.nullable(), endsAt: timestamp.nullable(), endedAt: timestamp.nullable(), endReason: endReasonSchema.nullable(), serverTime: timestamp, transcriptStatus: transcriptStatus.optional() }),
   participants: z.array(z.strictObject({ participantId: uuidSchema, slot: z.union([z.literal(1), z.literal(2)]), ready: z.boolean(), consentVersion: z.string().nullable(), connection: z.enum(['connected', 'disconnected']) })).max(2),
 });
-/**
- * PROPOSED M4 contract (confirm with Member 4 before integration).
- * One ASR segment revision. A later revision of the same segment_id replaces earlier text;
- * participant_id null means the speaker could not be attributed (FR-15).
- */
-export const transcriptRevisionSchema = z.strictObject({
-  segment_id: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/),
-  revision: z.number().int().positive(),
-  participant_id: uuidSchema.nullable(),
-  start_ms: z.number().int().min(0),
-  end_ms: z.number().int().min(0),
-  text: z.string().max(2000),
-  is_final: z.boolean(),
-}).refine(segment => segment.end_ms >= segment.start_ms, 'end_ms must not precede start_ms');
-export type TranscriptRevision = z.infer<typeof transcriptRevisionSchema>;
-
 const eventEnvelope = {
   event_id: uuidSchema, session_id: uuidSchema,
   sequence: z.number().int().positive(), server_time: z.iso.datetime(),

@@ -6,6 +6,7 @@ type TranscriptPanelProps = {
   segments: TranscriptSegment[];
   participants: RoomParticipant[];
   degraded: boolean;
+  cacheFailed?: boolean;
 };
 
 const NEAR_BOTTOM_PX = 48;
@@ -39,7 +40,7 @@ function SegmentRow({ segment, speaker }: { segment: TranscriptSegment; speaker?
   );
 }
 
-export function TranscriptPanel({ segments, participants, degraded }: TranscriptPanelProps) {
+export function TranscriptPanel({ segments, participants, degraded, cacheFailed }: TranscriptPanelProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [pinned, setPinned] = useState(true);
   const byId = new Map(participants.map((participant) => [participant.id, participant]));
@@ -72,7 +73,8 @@ export function TranscriptPanel({ segments, participants, degraded }: Transcript
             Live transcript
           </h2>
           <p className="mt-1 text-[10px] leading-normal text-muted">
-            Temporary. Cleared from this view when the debate ends. Recognition confidence is unavailable.
+            Temporary. A copy stays in this browser until the debate ends or you sign out, and expires 5 minutes
+            after the end; it cannot be deleted while the browser is closed. Recognition confidence is unavailable.
           </p>
         </div>
         <span className="mt-1 flex items-center gap-1.5 text-[9px] font-bold tracking-[1px] text-faint">
@@ -85,6 +87,12 @@ export function TranscriptPanel({ segments, participants, degraded }: Transcript
         <p role="alert" className="mx-5 mt-4 rounded-[5px] border border-caution-line bg-caution-bg px-3 py-2.5 text-[11px] leading-normal text-caution">
           Transcription is having trouble. Your audio still reaches your opponent, but some speech may be missing, so
           the AI evaluation may be unavailable for this debate.
+        </p>
+      )}
+
+      {cacheFailed && (
+        <p role="alert" className="mx-5 mt-4 rounded-[5px] border border-caution-line bg-caution-bg px-3 py-2.5 text-[11px] leading-normal text-caution">
+          This browser can't keep a temporary copy, so the text will be reloaded from the server if you refresh.
         </p>
       )}
 

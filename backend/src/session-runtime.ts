@@ -29,10 +29,106 @@ export function sessionRuntime(db: PrismaClient, service: PrismaRoomLifecycleSer
   const clients = new Map<WebSocket, { user: string; session: string; authorization: string; alive: boolean }>();
   const openRecognizer = process.env.WHISPERLIVEKIT_URL ? whisperLiveKit(process.env.WHISPERLIVEKIT_URL) : undefined;
   const captures = new Map<string, LiveKitTranscription>();
+  const mediaFailures = new Map<string, number>();
+  let lastPrune = 0;
+  const MAX_MEDIA_FAILURES = 5; // consecutive 1 s ticks before a dependency counts as unrecoverable
   const eventQueues = new Map<string, { tail: Promise<void>; pending: number }>();
   let verifyAuthorization: ((header?: string) => Promise<string>) | undefined;
   let closeEvents: (() => void) | undefined;
   let stopped = false;
+
+  // ---- Interruption handling, media shutdown and LiveKit webhooks (M2) -------------------------------
+  const DISCONNECT_GRACE_MS = 60_000; // proposed SRS default; the debate timer is never paused
+  const ignoreNotFound = (error: { code?: string; status?: number }) => {
+    if (error?.code !== 'not_found' && error?.status !== 404) throw error;
+  };
+
+  /**
+   * Idempotent. Revokes publication and removes every HUMAN from the media room. The ASR service identity stays
+   * connected so M4's bounded drain can finish; `closeMedia` removes it and deletes the room afterwards.
+   */
+  async function closeHumans(id: string) {
+    const name = roomName(id);
+    const peers = await media.listParticipants(name).catch(error => { ignoreNotFound(error); return []; });
+    for (const peer of peers) {
+      if (peer.identity === `asr_${id}`) continue;
+      await media.updateParticipant(name, peer.identity, undefined, { canPublish: false, canPublishData: false, canSubscribe: false }).catch(() => {});
+      await media.removeParticipant(name, peer.identity).catch(ignoreNotFound);
+    }
+  }
+  async function closeMedia(id: string) {
+    await closeHumans(id);
+    await media.deleteRoom(roomName(id)).catch(ignoreNotFound);
+  }
+
+  /** Shared by the poll loop and the webhook path. A reconnect inside the grace clears the deadline. */
+  async function applyPresence(sessionId: string, userId: string, present: boolean, now: Date) {
+    const before = await db.sessionParticipant.findUnique({ where: { sessionId_userId: { sessionId, userId } } });
+    // A return after the grace expired must not clear the deadline and resurrect the debate.
+    if (present && before?.disconnectDeadline && before.disconnectDeadline <= now) {
+      await service.endSession(sessionId, 'DISCONNECT', now);
+      return;
+    }
+    await service.markAudioConnection(sessionId, userId, present); // clears disconnectDeadline when present
+    if (present) return;
+    const row = await db.sessionParticipant.findUnique({ where: { sessionId_userId: { sessionId, userId } }, include: { session: true } });
+    if (!row || row.session.state !== 'ACTIVE') return;
+    if (!row.disconnectDeadline) {
+      await db.sessionParticipant.updateMany({ where: { id: row.id, disconnectDeadline: null }, data: { disconnectDeadline: new Date(now.getTime() + DISCONNECT_GRACE_MS) } });
+    }
+    const observed = await db.sessionParticipant.findUniqueOrThrow({ where: { id: row.id } });
+    if (observed.disconnectDeadline && observed.disconnectDeadline <= now) await service.endSession(sessionId, 'DISCONNECT', now);
+  }
+
+  // LiveKit webhooks: verified signature (JWT + body hash), deduplicated by event id, and only ever a hint.
+  // The poll loop remains the source of truth, so a dropped or stale webhook cannot corrupt state.
+  async function handleWebhook(body: string, authorization: string | undefined): Promise<'processed' | 'duplicate' | 'ignored'> {
+    if (!config.livekitApiKey || !config.livekitApiSecret) throw new AppError(503, 'SERVICE_UNAVAILABLE');
+    let event;
+    try { event = await new WebhookReceiver(config.livekitApiKey, config.livekitApiSecret).receive(body, authorization); }
+    catch { throw new AppError(401, 'UNAUTHENTICATED'); }
+    if (!event.id || event.id.length > 128) throw new AppError(400, 'INVALID_INPUT');
+    try { await db.mediaWebhookEvent.create({ data: { id: event.id } }); }
+    catch (error) {
+      if (error instanceof Error && 'code' in error && (error as { code?: string }).code === 'P2002') return 'duplicate';
+      throw error;
+    }
+    try { return await applyWebhook(event); }
+    catch (error) { await db.mediaWebhookEvent.deleteMany({ where: { id: event.id } }).catch(() => {}); throw error; } // let LiveKit retry
+  }
+  async function applyWebhook(event: WebhookEvent): Promise<'processed' | 'ignored'> {
+    const match = /^room_([0-9a-f-]{36})$/.exec(event.room?.name ?? '');
+    const identity = event.participant?.identity;
+    if (!match || !identity || identity.startsWith('asr_') || !uuidSchema.safeParse(match[1]).success) return 'ignored';
+    const sessionId = match[1]!;
+    const session = await db.debateSession.findUnique({ where: { id: sessionId }, include: { participants: true } });
+    if (!session) return 'ignored';
+    const participant = session.participants.find(p => p.userId === identity);
+    const name = roomName(sessionId);
+    const now = new Date();
+    if (!participant) { // not a member of this debate: never allowed to stay
+      if (event.event === 'participant_joined' || event.event === 'track_published') await media.removeParticipant(name, identity).catch(ignoreNotFound);
+      return 'processed';
+    }
+    if (event.event === 'participant_joined' || event.event === 'participant_left') {
+      const eventMs = Number(event.createdAt) * 1000;
+      // An older event than our latest direct observation is superseded by that observation.
+      if (participant.audioObservedAt && eventMs < participant.audioObservedAt.getTime()) return 'ignored';
+      await applyPresence(sessionId, identity, event.event === 'participant_joined', now);
+      return 'processed';
+    }
+    if (event.event === 'track_published') {
+      const microphone = event.track?.source === TrackSource.MICROPHONE && event.track?.type === TrackType.AUDIO;
+      if (!microphone || session.state !== 'ACTIVE') await media.removeParticipant(name, identity).catch(ignoreNotFound);
+      return 'processed';
+    }
+    return 'ignored';
+  }
+  const webhookRoute: RequestHandler = async (req, res) => {
+    const body = Buffer.isBuffer(req.body) ? req.body.toString('utf8') : '';
+    if (!body) throw new AppError(400, 'INVALID_JSON');
+    res.status(200).json({ status: await handleWebhook(body, req.get('authorization')) });
+  };
 
   async function member(sessionId: string, user: string, client: Prisma.TransactionClient = db) {
     const session = await client.debateSession.findUnique({ where: { id: sessionId }, include: { participants: true } });
@@ -69,6 +165,14 @@ export function sessionRuntime(db: PrismaClient, service: PrismaRoomLifecycleSer
   }
   const preflightSchema = z.strictObject({ microphoneReady: z.boolean() });
   function routes(app: Express, authenticate: RequestHandler) {
+    // Revoke human media right after a successful finish instead of waiting for the next 1 s tick.
+    app.use('/api/sessions/:sessionId/finish', (req, res, next) => {
+      res.on('finish', () => {
+        const id = uuidSchema.safeParse(req.params.sessionId);
+        if (req.method === 'POST' && res.statusCode === 200 && id.success) void closeHumans(id.data).catch(() => {});
+      });
+      next();
+    });
     app.get('/api/sessions/:sessionId/result', authenticate, async (req, res, next) => {
       if (Object.keys(req.query).length === 1 && ['frontend','dto'].includes(String(req.query.view))) return next('route');
       const sessionId = parseInput(uuidSchema, req.params.sessionId);
@@ -120,85 +224,6 @@ export function sessionRuntime(db: PrismaClient, service: PrismaRoomLifecycleSer
         owners: participants.map(p => ({ ownerIdentity: p.userId, participantId: p.userId, slot: p.slot })) };
     });
   }
-  const DISCONNECT_GRACE_MS = 60_000;
-  const ignoreNotFound = (error: { code?: string; status?: number }) => {
-    if (error?.code !== 'not_found' && error?.status !== 404) throw error;
-  };
-
-  /** Idempotent. Revokes publication first, then removes every human and deletes the media room. */
-  async function closeMedia(id: string) {
-    const name = roomName(id);
-    const peers = await media.listParticipants(name).catch(error => { ignoreNotFound(error); return []; });
-    for (const peer of peers) {
-      await media.updateParticipant(name, peer.identity, undefined, { canPublish: false, canPublishData: false, canSubscribe: false }).catch(() => {});
-      await media.removeParticipant(name, peer.identity).catch(ignoreNotFound);
-    }
-    await media.deleteRoom(name).catch(ignoreNotFound);
-  }
-
-  /** Shared by the poll loop and the webhook path. A reconnect inside the grace clears the deadline. */
-  async function applyPresence(sessionId: string, userId: string, present: boolean, now: Date) {
-    await service.markAudioConnection(sessionId, userId, present); // clears disconnectDeadline when present
-    if (present) return;
-    const row = await db.sessionParticipant.findUnique({ where: { sessionId_userId: { sessionId, userId } }, include: { session: true } });
-    if (!row || row.session.state !== 'ACTIVE') return;
-    if (!row.disconnectDeadline) {
-      await db.sessionParticipant.updateMany({ where: { id: row.id, disconnectDeadline: null, audioConnected: false }, data: { disconnectDeadline: new Date(now.getTime() + DISCONNECT_GRACE_MS) } });
-    }
-    const observed = await db.sessionParticipant.findUniqueOrThrow({ where: { id: row.id } });
-    if (observed.disconnectDeadline && observed.disconnectDeadline <= now) await service.endSession(sessionId, 'DISCONNECT', now);
-  }
-
-  // LiveKit webhooks: verified signature (JWT + body hash), deduplicated by event id, and only ever a
-  // hint. The poll loop remains the source of truth, so a dropped or stale webhook cannot corrupt state.
-  async function handleWebhook(body: string, authorization: string | undefined): Promise<'processed' | 'duplicate' | 'ignored'> {
-    if (!config.livekitApiKey || !config.livekitApiSecret) throw new AppError(503, 'SERVICE_UNAVAILABLE');
-    let event;
-    try { event = await new WebhookReceiver(config.livekitApiKey, config.livekitApiSecret).receive(body, authorization); }
-    catch { throw new AppError(401, 'UNAUTHENTICATED'); }
-    if (!event.id || event.id.length > 128) throw new AppError(400, 'INVALID_INPUT');
-    try { await db.mediaWebhookEvent.create({ data: { id: event.id } }); }
-    catch (error) {
-      if (error instanceof Error && 'code' in error && (error as { code?: string }).code === 'P2002') return 'duplicate';
-      throw error;
-    }
-    try { return await applyWebhook(event); }
-    catch (error) { await db.mediaWebhookEvent.deleteMany({ where: { id: event.id } }).catch(() => {}); throw error; } // let LiveKit retry
-  }
-  async function applyWebhook(event: WebhookEvent): Promise<'processed' | 'ignored'> {
-    const match = /^room_([0-9a-f-]{36})$/.exec(event.room?.name ?? '');
-    const identity = event.participant?.identity;
-    if (!match || !identity || identity.startsWith('asr_') || !uuidSchema.safeParse(match[1]).success) return 'ignored';
-    const sessionId = match[1]!;
-    const session = await db.debateSession.findUnique({ where: { id: sessionId }, include: { participants: true } });
-    if (!session) return 'ignored';
-    const participant = session.participants.find(p => p.userId === identity);
-    const name = roomName(sessionId);
-    const now = new Date();
-    if (!participant) { // not a member of this debate: never allowed to stay
-      if (event.event === 'participant_joined' || event.event === 'track_published') await media.removeParticipant(name, identity).catch(ignoreNotFound);
-      return 'processed';
-    }
-    if (event.event === 'participant_joined' || event.event === 'participant_left') {
-      const eventMs = Number(event.createdAt) * 1000;
-      // An older event than our latest direct observation is superseded by that observation.
-      if (participant.audioObservedAt && eventMs < participant.audioObservedAt.getTime()) return 'ignored';
-      await applyPresence(sessionId, identity, event.event === 'participant_joined', now);
-      return 'processed';
-    }
-    if (event.event === 'track_published') {
-      const microphone = event.track?.source === TrackSource.MICROPHONE && event.track?.type === TrackType.AUDIO;
-      if (!microphone || session.state !== 'ACTIVE') await media.removeParticipant(name, identity).catch(ignoreNotFound);
-      return 'processed';
-    }
-    return 'ignored';
-  }
-  const webhookRoute: RequestHandler = async (req, res) => {
-    const body = Buffer.isBuffer(req.body) ? req.body.toString('utf8') : '';
-    if (!body) throw new AppError(400, 'INVALID_JSON');
-    res.status(200).json({ status: await handleWebhook(body, req.get('authorization')) });
-  };
-
   async function asrToken(id: string) { return (await asrAccess(id)).token; }
 
   function transcriptStatus(id: string) {
@@ -318,16 +343,18 @@ export function sessionRuntime(db: PrismaClient, service: PrismaRoomLifecycleSer
   // Single capture worker. Sessions already running at boot have lost their official input.
   let recoveryCutoff: Date | undefined = new Date();
   let busy = false;
-  let ticks = 0;
   async function tick() {
     if (busy || stopped) return;
     busy = true;
     try {
       const now = new Date();
-      if (++ticks % 60 === 0) await db.mediaWebhookEvent.deleteMany({ where: { receivedAt: { lt: new Date(now.getTime() - 86_400_000) } } }).catch(() => {});
       await store.reconcile(recoveryCutoff);
       recoveryCutoff = undefined;
-      const sessions = await db.debateSession.findMany({ where: { OR: [{ state: { in: ['WAITING', 'ACTIVE', 'FINISHING'] } }, { state: { in: ['ENDED', 'CANCELLED'] }, OR: [{ mediaClosed: false }, { evaluationStatus: 'PENDING' }] }] }, include: { room: true, participants: { orderBy: { slot: 'asc' } } } });
+      if (now.getTime() - lastPrune >= 3_600_000) {
+        lastPrune = now.getTime();
+        await db.mediaWebhookEvent.deleteMany({ where: { receivedAt: { lt: new Date(now.getTime() - 86_400_000) } } });
+      }
+      const sessions = await db.debateSession.findMany({ where: { OR: [{ state: { in: ['WAITING', 'ACTIVE', 'FINISHING'] } }, { state: { in: ['ENDED', 'CANCELLED'] }, OR: [{ mediaClosed: false }, { evaluationStatus: { in: ['PENDING', 'PROCESSING'] } }] }] }, include: { room: true, participants: { orderBy: { slot: 'asc' } } } });
       await Promise.all(sessions.map(async session => {
         try {
           if (session.state === 'WAITING' && session.room.inviteExpiresAt <= now) await service.cancelRoom(session.roomId, session.room.creatorId, now);
@@ -341,13 +368,14 @@ export function sessionRuntime(db: PrismaClient, service: PrismaRoomLifecycleSer
               if (error?.code === 'not_found' || error?.status === 404) return [];
               throw error;
             });
-            const membership = await db.sessionParticipant.findMany({ where: { sessionId: session.id }, select: { userId: true } });
+            // Fresh rows: the deadlines read before the LiveKit call may be stale.
+            const membership = await db.sessionParticipant.findMany({ where: { sessionId: session.id }, select: { userId: true, disconnectDeadline: true } });
             for (const peer of connected) {
               if (!membership.some(p => p.userId === peer.identity) && !(current.state === 'ACTIVE' && peer.identity === `asr_${session.id}`)) {
                 await media.removeParticipant(roomName(session.id), peer.identity);
               }
             }
-            for (const participant of session.participants) {
+            for (const participant of membership) {
               if (current.state === 'ACTIVE' && participant.disconnectDeadline && participant.disconnectDeadline <= now) {
                 await service.endSession(session.id, 'DISCONNECT', now);
                 break;
@@ -356,7 +384,12 @@ export function sessionRuntime(db: PrismaClient, service: PrismaRoomLifecycleSer
             }
           }
           current = await db.debateSession.findUniqueOrThrow({ where: { id: session.id } });
-          if (['FINISHING', 'ENDED', 'CANCELLED'].includes(current.state)) {
+          // A closed session stays in the sweep only so subscribers hear processing -> completed/failed.
+          const settled = current.state !== 'FINISHING' && current.mediaClosed && current.evaluationStatus !== 'PENDING';
+          if (!settled && ['FINISHING', 'ENDED', 'CANCELLED'].includes(current.state)) {
+            // Nobody may keep publishing; the ASR identity stays for the bounded drain. A LiveKit outage here must
+            // not throw away the transcript, so media shutdown is retried on later ticks until it succeeds.
+            await closeHumans(session.id).catch(() => {});
             const ids = session.participants.map(p => p.userId);
             const members: Members | null = ids.length === 2 ? [ids[0], ids[1]] : null;
             const capture = await finishCapture(session.id, current.state === 'FINISHING' ? current.endedAt : null, current.topicSnapshot, members);
@@ -366,19 +399,26 @@ export function sessionRuntime(db: PrismaClient, service: PrismaRoomLifecycleSer
               capture.input = null;
               await claimed;
             }
-            await closeMedia(session.id); // only after the capture has been drained
+            const closed = await closeMedia(session.id).then(() => true, () => false);
             await service.completeFinalization(session.id);
             // Keep closing a room recreated by an already-issued token until its grant expires.
-            if (!current.mediaGrantExpiresAt || current.mediaGrantExpiresAt <= now) await db.debateSession.update({ where: { id: session.id }, data: { mediaClosed: true } });
+            if (closed && (!current.mediaGrantExpiresAt || current.mediaGrantExpiresAt <= now)) await db.debateSession.update({ where: { id: session.id }, data: { mediaClosed: true } });
           }
+          mediaFailures.delete(session.id);
           // Delivery failures must not terminate an otherwise healthy session.
           void broadcastState(session.id, session.roomId, session.room.creatorId)?.catch(() => {
             for (const [socket, client] of clients) if (client.session === session.id) socket.close(1013);
           });
         } catch {
+          // One LiveKit or database blip is not "unrecoverable": retry on the next ticks before ending the debate.
+          const failed = (mediaFailures.get(session.id) ?? 0) + 1;
+          mediaFailures.set(session.id, failed);
+          if (session.state !== 'ACTIVE' && session.state !== 'FINISHING') return;
+          if (session.state === 'ACTIVE' && failed < MAX_MEDIA_FAILURES) return;
           // A failed media dependency cannot leave an active discussion running indefinitely.
           await finishCapture(session.id, null, session.topicSnapshot, null);
           await service.endSession(session.id, 'SERVICE_FAILURE', now);
+          await closeMedia(session.id).catch(() => {});
           if (session.state === 'FINISHING') await service.completeFinalization(session.id);
         }
       }));
@@ -431,5 +471,5 @@ export function sessionRuntime(db: PrismaClient, service: PrismaRoomLifecycleSer
     void tick().catch(() => console.error('Session recovery failed'));
   }
   return { routes, attach, asrTracks, asrAccess, asrToken, tick, onSessionState, shutdown,
-    closeMedia, applyPresence, handleWebhook, webhookRoute };
+    closeHumans, closeMedia, applyPresence, handleWebhook, webhookRoute };
 }

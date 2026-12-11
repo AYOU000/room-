@@ -57,7 +57,11 @@ export function createApp(options: {
     exposedHeaders: ["X-Request-ID", "Retry-After"],
     maxAge: 600,
   }));
-  app.use(createRateLimiter({ limit: config.ipLimit, windowMs: 15 * 60_000 }));
+  // SRS SEC-06: 60 *attempts* per IP per 15 min guards credentials. Normal signed-in traffic (lobby and room
+  // polling, preflight, tokens) needs its own, larger budget or two users are locked out within minutes.
+  app.use(createRateLimiter({ limit: config.apiLimit, windowMs: 15 * 60_000 }));
+  app.use(["/api/auth/login", "/api/auth/register", "/api/rooms/token"],
+    createRateLimiter({ limit: config.ipLimit, windowMs: 15 * 60_000 }));
   app.use(requireJson);
   app.use(express.json({ limit: "16kb", strict: true, inflate: false }));
 

@@ -4,6 +4,8 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { createApp } from "../src/app.js";
 import {
   AuthService,
+  hashPassword,
+  verifyPassword,
   type AuthStore,
   type StoredRefreshTokenRecord,
   type StoredUserRecord,
@@ -240,5 +242,43 @@ describe("Auth & Sessions (FR-01, FR-02, FR-03, SEC-03, SEC-04)", () => {
       .set("Origin", "http://localhost:5173")
       .set("Authorization", `Bearer ${loginAccess}`);
     expect(meAfterLogout.status).toBe(401);
+  });
+});
+
+describe("SEC-03 / SEC-06", () => {
+  const setup = () => createApp({
+    config: loadSecurityConfig({ NODE_ENV: "test", ALLOWED_ORIGINS: "http://localhost:5173" }),
+    authService: new AuthService(new InMemoryAuthStore(), { jwtSecret: crypto.randomBytes(32).toString("hex"), issuer: "room-api", audience: "room-client" }),
+    audit: () => {},
+  });
+  const password = "LongValidPassword!2026";
+  const post = (app: ReturnType<typeof setup>, path: string, body: object) =>
+    request(app).post(path).set("Origin", "http://localhost:5173").send(body);
+
+  it("locks one account after five failures, without affecting another on the same network", async () => {
+    const app = setup();
+    for (const email of ["a@room.dev", "b@room.dev"]) await post(app, "/api/auth/register", { email, displayName: "User", password });
+    for (let i = 0; i < 5; i++) expect((await post(app, "/api/auth/login", { email: "a@room.dev", password: "WrongPassword!2026" })).status).toBe(401);
+    const locked = await post(app, "/api/auth/login", { email: "a@room.dev", password });
+    expect(locked.status).toBe(429);
+    expect(Number(locked.headers["retry-after"])).toBeGreaterThan(0);
+    expect((await post(app, "/api/auth/login", { email: "b@room.dev", password })).status).toBe(200);
+  });
+
+  it("clears the failure count after a successful login", async () => {
+    const app = setup();
+    await post(app, "/api/auth/register", { email: "c@room.dev", displayName: "User", password });
+    for (let round = 0; round < 2; round++) {
+      for (let i = 0; i < 4; i++) await post(app, "/api/auth/login", { email: "c@room.dev", password: "WrongPassword!2026" });
+      expect((await post(app, "/api/auth/login", { email: "c@room.dev", password })).status).toBe(200);
+    }
+  });
+
+  it("hashes with Argon2id at the required cost and still accepts older scrypt hashes", async () => {
+    expect(await hashPassword(password)).toMatch(/^\$argon2id\$v=19\$m=19456,(t=2,p=1)\$/);
+    const salt = crypto.randomBytes(16).toString("hex");
+    const legacy = `scrypt$16384$8$1$${salt}$${crypto.scryptSync(password, salt, 64, { N: 16384, r: 8, p: 1 }).toString("hex")}`;
+    expect(await verifyPassword(legacy, password)).toBe(true);
+    expect(await verifyPassword(legacy, "WrongPassword!2026")).toBe(false);
   });
 });

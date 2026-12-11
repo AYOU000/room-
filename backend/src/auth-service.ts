@@ -1,4 +1,5 @@
-﻿import crypto from "node:crypto";
+import * as argon2 from "argon2";
+import crypto from "node:crypto";
 import { SignJWT, jwtVerify } from "jose";
 import type { PrismaClient } from "@prisma/client";
 import { AppError } from "./security-errors.js";
@@ -13,32 +14,6 @@ export const ARGON2ID_OPTIONS = {
   timeCost: 2,
   parallelism: 1,
 } as const;
-
-interface Argon2Like {
-  argon2id: number;
-  hash(plain: string | Buffer, options?: {
-    type?: number;
-    memoryCost?: number;
-    timeCost?: number;
-    parallelism?: number;
-  }): Promise<string>;
-  verify(digest: string, plain: string | Buffer): Promise<boolean>;
-}
-
-let argon2Cache: Argon2Like | null | undefined;
-
-async function loadArgon2(): Promise<Argon2Like | null> {
-  if (argon2Cache !== undefined) return argon2Cache;
-  try {
-    const specifier = "argon2";
-    const dynamicImport = new Function("m", "return import(m)") as (m: string) => Promise<unknown>;
-    const raw = (await dynamicImport(specifier)) as Argon2Like & { default?: Argon2Like };
-    argon2Cache = raw.argon2id !== undefined ? raw : (raw.default ?? null);
-  } catch {
-    argon2Cache = null;
-  }
-  return argon2Cache;
-}
 
 function deriveScrypt(
   password: string,
@@ -214,19 +189,12 @@ export class PrismaAuthStore implements AuthStore {
 let dummyHashPromise: Promise<string> | null = null;
 
 export async function hashPassword(password: string): Promise<string> {
-  const argon2 = await loadArgon2();
-  if (argon2) {
-    return argon2.hash(password, {
-      type: argon2.argon2id,
-      memoryCost: ARGON2ID_OPTIONS.memoryCost,
-      timeCost: ARGON2ID_OPTIONS.timeCost,
-      parallelism: ARGON2ID_OPTIONS.parallelism,
-    });
-  }
-
-  const salt = crypto.randomBytes(16).toString("hex");
-  const derived = await deriveScrypt(password, salt, SCRYPT_KEYLEN, SCRYPT_PARAMS);
-  return `scrypt$${SCRYPT_PARAMS.N}$${SCRYPT_PARAMS.r}$${SCRYPT_PARAMS.p}$${salt}$${derived.toString("hex")}`;
+  return argon2.hash(password, {
+    type: argon2.argon2id,
+    memoryCost: ARGON2ID_OPTIONS.memoryCost,
+    timeCost: ARGON2ID_OPTIONS.timeCost,
+    parallelism: ARGON2ID_OPTIONS.parallelism,
+  });
 }
 
 export async function verifyPassword(storedHash: string | null, password: string): Promise<boolean> {
@@ -238,8 +206,6 @@ export async function verifyPassword(storedHash: string | null, password: string
   }
 
   if (storedHash.startsWith("$argon2")) {
-    const argon2 = await loadArgon2();
-    if (!argon2) return false;
     try {
       return await argon2.verify(storedHash, password);
     } catch {
@@ -247,6 +213,7 @@ export async function verifyPassword(storedHash: string | null, password: string
     }
   }
 
+  // Accounts created before Argon2id was installed still verify with scrypt.
   const parts = storedHash.split("$");
   if (parts.length !== 6 || parts[0] !== "scrypt") return false;
   const [, nStr, rStr, pStr, salt, expectedHex] = parts;

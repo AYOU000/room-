@@ -10,6 +10,7 @@ import {
   uuidSchema,
   validateBody,
 } from "./security-validation.js";
+import { createRateLimiter } from "./security-rate-limit.js";
 import {
   authenticateMember1,
   type RoomLifecycleService,
@@ -40,6 +41,8 @@ export function createRoomRouter(options: {
   const consentVersion = options.consentVersion ?? "privacy-v1";
   const notice = consentVersion === "privacy-evidence-v2" ? {requiredConsentVersion: consentVersion} : {};
   const now = options.now ?? (() => new Date());
+  // SRS SEC-06: ten room creations per account per hour.
+  const createLimit = createRateLimiter({ limit: 10, windowMs: 60 * 60_000, key: (req) => String(req.res?.locals.authenticatedUserId) });
 
   router.post("/api/rooms/:roomId/leave", authenticate, validateBody(emptyBodySchema), async (req, res) => {
     if (!options.service.leaveRoom) throw new AppError(503, "SERVICE_UNAVAILABLE");
@@ -58,7 +61,7 @@ export function createRoomRouter(options: {
   });
 
   // Member 1 replaces the default fail-closed middleware with verified auth.
-  router.post("/api/rooms", authenticate, validateBody(createRoomSchema), async (req, res) => {
+  router.post("/api/rooms", authenticate, createLimit, validateBody(createRoomSchema), async (req, res) => {
     const body = req.body as ReturnType<typeof createRoomSchema.parse>;
     const created = await options.service.createRoom({
       creatorId: authenticatedUserId(res),
