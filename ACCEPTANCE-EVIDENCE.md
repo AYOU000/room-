@@ -32,8 +32,8 @@ Code at commit `9004337`, branch `fix/m2-complete`. Linux x86_64 (2 CPU, 7 GB), 
 | --- | --- | --- | --- |
 | AT-01 Accounts | M1 | pass | |
 | AT-02 Admission | M1/M2 | pass | |
-| AT-03 Audio session | M2/M3 | **not run** | two networks, real microphones, camera rejection |
-| AT-04 Timing and finish | M2 | partial: pass with fake LiveKit | real media shutdown |
+| AT-03 Audio session | M2/M3 | partial: pass on one host with real LiveKit and two Chrome contexts (fake microphone, camera rejected, nonmember refused) | two networks, real microphones |
+| AT-04 Timing and finish | M2 | pass on one host with real LiveKit: server timer, six concurrent finishes give one terminal session, media closed after finish and after timer | browser clock-change demo through the UI |
 | AT-05 Transcript identity | M4 | partial: synthetic tracks | known two-speaker audio sample |
 | AT-06 Deletion | M3/M4/M5 | partial: pass in browser and server tests | Docker volume and proxy log inspection, live transcript |
 | AT-07 AI and evidence | M4 | pass offline with fixtures | real provider |
@@ -48,3 +48,15 @@ Five rooms, ten clients, 15 minutes on the 2-CPU host, one status poll per clien
 ## Not proven
 
 Real audio and cross-network calls, TURN, a clean `docker compose up` of this build, `ci.sh` end to end, Firefox and Safari, the ASR model, and any provider's retention terms.
+
+
+## M2 live runs, 12 December 2026 (single host)
+
+Results: `evidence/m2-live-evidence-2026-12-12.json`; harness `backend/scripts/m2-live-e2e.py`; tables in `NETWORK-TESTS.md` section 4. Real LiveKit 1.9.6 server, two Chrome 158 contexts with the fake audio device, PostgreSQL 16, built frontend for the UI checks.
+
+- Audio, finish, grace, timer, outage: 22 of 22 checks passed.
+- TURN over TLS, relay-only browser: 5 of 5 passed.
+- Latency, two 300 s runs: p95 one-way estimate 60 ms (no impairment) and 80 ms (0.79 % loss); network RTT about 0 ms.
+- Denied microphone, unplugged microphone (simulated `ended` event) and no ASR adapter through the real UI: 9 of 9 passed.
+
+It does **not** cover different networks, a real UDP-blocking firewall, RTT up to 100 ms, Firefox/Safari or a clean `docker compose up` (Docker Hub was unreachable from the test host).

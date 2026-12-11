@@ -1,0 +1,286 @@
+{
+  "environment": {
+    "chrome": "158.0.8127.107",
+    "api": "http://127.0.0.1:4000",
+    "date": "2026-12-12 01:37:58 +0800",
+    "network": "single host, loopback (host ICE)",
+    "livekit": "1.9.6 (node_ip 192.0.2.2)",
+    "postgres": "16 local",
+    "note": "single host; Chrome fake audio device; synthetic accounts",
+    "second_run": "same day: LiveKit TURN over TLS (self-signed cert, port 443), iptables random drop on UDP 7882 (0.4 % each way) for the loss run, built frontend served by vite preview"
+  },
+  "results": [
+    {
+      "check": "start succeeds once both browsers are connected and preflighted (real LiveKit)",
+      "pass": true,
+      "expected": "200",
+      "observed": "200"
+    },
+    {
+      "check": "both humans publish microphone only",
+      "pass": true,
+      "expected": "1 audio publication each",
+      "observed": "1,1"
+    },
+    {
+      "check": "A hears B: audio bytes keep arriving",
+      "pass": true,
+      "expected": ">1000 bytes received in 4 s",
+      "observed": "38483 bytes in 4 s"
+    },
+    {
+      "check": "B hears A: audio bytes keep arriving",
+      "pass": true,
+      "expected": ">1000 bytes received in 4 s",
+      "observed": "38695 bytes in 4 s"
+    },
+    {
+      "check": "camera publish with a human grant is rejected by the SFU",
+      "pass": true,
+      "expected": "not published",
+      "observed": "{\"error\": \"PublishTrackError: failed to publish track, insufficient permissions\"}"
+    },
+    {
+      "check": "server-set duration equals the configured duration",
+      "pass": true,
+      "expected": "120 s",
+      "observed": "120.0 s"
+    },
+    {
+      "check": "nonmember media token request is refused",
+      "pass": true,
+      "expected": "403/404",
+      "observed": "404"
+    },
+    {
+      "check": "nonmember room read is refused",
+      "pass": true,
+      "expected": "403/404",
+      "observed": "404"
+    },
+    {
+      "check": "six concurrent finish calls all succeed",
+      "pass": true,
+      "expected": "200 x6",
+      "observed": "[200, 200, 200, 200, 200, 200]"
+    },
+    {
+      "check": "one terminal session with reason user_end",
+      "pass": true,
+      "expected": "user_end",
+      "observed": "user_end"
+    },
+    {
+      "check": "media is closed for both humans after finish",
+      "pass": true,
+      "expected": "both disconnected",
+      "observed": "{'connected': False, 'reason': '4'},{'connected': False, 'reason': '4'}"
+    },
+    {
+      "check": "no new media grant after finish",
+      "pass": true,
+      "expected": "409/404",
+      "observed": "409"
+    },
+    {
+      "check": "B offline 12 s: debate still active, timer not paused",
+      "pass": true,
+      "expected": "active, endsAt unchanged",
+      "observed": "active 2026-12-11T17:40:17.699Z"
+    },
+    {
+      "check": "B returns inside the 60 s grace: debate continues, deadline unchanged",
+      "pass": true,
+      "expected": "active, same endsAt",
+      "observed": "active 2026-12-11T17:40:17.699Z"
+    },
+    {
+      "check": "B shows connected again",
+      "pass": true,
+      "expected": "connected",
+      "observed": "[{'participantId': 'e41617ea-8b68-4086-b4af-2961c992ea82', 'slot': 1, 'ready': True, 'consentVersion': 'privacy-v1', 'connection': 'connected'}, {'participantId': '77e07a70-21b1-4f66-8bbd-26667a6557b5', 'slot': 2, 'ready': True, 'consentVersion': 'privacy-v1', 'connection': 'connected'}]"
+    },
+    {
+      "check": "audio from B reaches A again after the return",
+      "pass": true,
+      "expected": ">1000 bytes",
+      "observed": "38557"
+    },
+    {
+      "check": "grace expires after about 60 s and ends the debate as disconnect",
+      "pass": true,
+      "expected": "disconnect after 55-80 s",
+      "observed": "disconnect after 60 s"
+    },
+    {
+      "check": "A's media is closed after the disconnect end",
+      "pass": true,
+      "expected": "A disconnected",
+      "observed": "{'connected': False, 'reason': '4'}"
+    },
+    {
+      "check": "late return cannot reopen the debate or get a grant",
+      "pass": true,
+      "expected": "409/404",
+      "observed": "409"
+    },
+    {
+      "check": "timer ends the debate at the server deadline (120 s)",
+      "pass": true,
+      "expected": "timer after 110-130 s",
+      "observed": "timer after 118 s"
+    },
+    {
+      "check": "media closed for both after the timer end",
+      "pass": true,
+      "expected": "both disconnected",
+      "observed": ""
+    },
+    {
+      "check": "LiveKit outage ends the debate as service_failure (terminal, not silent)",
+      "pass": true,
+      "expected": "service_failure",
+      "observed": "service_failure after 5 s"
+    },
+    {
+      "check": "start succeeds with B relay-only",
+      "pass": true,
+      "expected": "200",
+      "observed": "200",
+      "scenario": "turn"
+    },
+    {
+      "check": "B's selected candidate is a relay allocated over TLS",
+      "pass": true,
+      "expected": "relay/tls",
+      "observed": "{\"publisher\": {\"local\": {\"type\": \"relay\", \"protocol\": \"udp\", \"relayProtocol\": \"tls\"}, \"remote\": {\"type\": \"host\", \"protocol\": \"udp\"}, \"rtt\": 0}, \"subscriber\": {\"local\": {\"type\": \"relay\", \"protocol\": \"udp\", \"relayProtocol\": \"tls\"}, \"remote\": {\"type\": \"host\", \"protocol\": \"udp\"}, \"rtt\": 0}}",
+      "scenario": "turn"
+    },
+    {
+      "check": "A (unrestricted) is not forced onto a relay",
+      "pass": true,
+      "expected": "host/srflx",
+      "observed": "{\"publisher\": {\"local\": {\"type\": \"host\", \"protocol\": \"udp\", \"relayProtocol\": null}, \"remote\": {\"type\": \"host\", \"protocol\": \"udp\"}, \"rtt\": 0}, \"subscriber\": {\"local\": {\"type\": \"host\", \"protocol\": \"udp\", \"relayProtocol\": null}, \"remote\": {\"type\": \"host\", \"protocol\": \"udp\"}, \"rtt\": 0}}",
+      "scenario": "turn"
+    },
+    {
+      "check": "A hears B over the relay",
+      "pass": true,
+      "expected": ">1000 bytes in 4 s",
+      "observed": "38461 bytes in 4 s",
+      "scenario": "turn"
+    },
+    {
+      "check": "B hears A over the relay",
+      "pass": true,
+      "expected": ">1000 bytes in 4 s",
+      "observed": "37058 bytes in 4 s",
+      "scenario": "turn"
+    },
+    {
+      "check": "latency measured for the full window",
+      "pass": true,
+      "expected": ">=270 samples",
+      "observed": "598",
+      "scenario": "latency, no loss"
+    },
+    {
+      "check": "estimated one-way audio delay p95 < 400 ms (target applies at RTT <= 100 ms and loss < 1 %)",
+      "pass": true,
+      "expected": "<400 ms",
+      "observed": "{\"seconds\": 300, \"samples\": 598, \"rtt_ms_p50_p95\": {\"a\": [0.0, 0.5], \"b\": [0.0, 0.5]}, \"jitter_buffer_ms_p50_p95\": [30.0, 30.000000000000355], \"one_way_ms_p50_p95_max\": [60.0, 60.49999999999976, 60.75000000000006], \"loss_percent\": 0.0}",
+      "scenario": "latency, no loss"
+    },
+    {
+      "check": "latency summary (data)",
+      "pass": true,
+      "expected": "",
+      "observed": "{\"seconds\": 300, \"samples\": 598, \"rtt_ms_p50_p95\": {\"a\": [0.0, 0.5], \"b\": [0.0, 0.5]}, \"jitter_buffer_ms_p50_p95\": [30.0, 30.000000000000355], \"one_way_ms_p50_p95_max\": [60.0, 60.49999999999976, 60.75000000000006], \"loss_percent\": 0.0}",
+      "scenario": "latency, no loss"
+    },
+    {
+      "check": "latency measured for the full window",
+      "pass": true,
+      "expected": ">=270 samples",
+      "observed": "598",
+      "scenario": "latency, 0.8 % loss"
+    },
+    {
+      "check": "estimated one-way audio delay p95 < 400 ms (target applies at RTT <= 100 ms and loss < 1 %)",
+      "pass": true,
+      "expected": "<400 ms",
+      "observed": "{\"seconds\": 300, \"samples\": 598, \"rtt_ms_p50_p95\": {\"a\": [0.0, 0.5], \"b\": [0.0, 0.5]}, \"jitter_buffer_ms_p50_p95\": [50.0, 50.0], \"one_way_ms_p50_p95_max\": [80.0, 80.25, 80.5], \"loss_percent\": 0.7915128537696631}",
+      "scenario": "latency, 0.8 % loss"
+    },
+    {
+      "check": "latency summary (data)",
+      "pass": true,
+      "expected": "",
+      "observed": "{\"seconds\": 300, \"samples\": 598, \"rtt_ms_p50_p95\": {\"a\": [0.0, 0.5], \"b\": [0.0, 0.5]}, \"jitter_buffer_ms_p50_p95\": [50.0, 50.0], \"one_way_ms_p50_p95_max\": [80.0, 80.25, 80.5], \"loss_percent\": 0.7915128537696631}",
+      "scenario": "latency, 0.8 % loss"
+    },
+    {
+      "check": "L3 UI: denied microphone shows a clear message",
+      "pass": true,
+      "expected": "Microphone blocked. Allow microphone access...",
+      "observed": "Microphone blocked. Allow microphone access in the browser, then try again.",
+      "scenario": "ui_mic"
+    },
+    {
+      "check": "L3 API: start is refused while the creator's microphone was never confirmed",
+      "pass": true,
+      "expected": "409 (AUDIO_NOT_CONNECTED/NOT_READY)",
+      "observed": "409 {\"error\": {\"code\": \"AUDIO_NOT_CONNECTED\", \"message\": \"Both participants must have a usable audio connection.\"}, \"request",
+      "scenario": "ui_mic"
+    },
+    {
+      "check": "L3 UI: Start discussion stays unavailable",
+      "pass": true,
+      "expected": "disabled or absent",
+      "observed": "True",
+      "scenario": "ui_mic"
+    },
+    {
+      "check": "L4 UI: microphone connects and is reported ready",
+      "pass": true,
+      "expected": "Microphone connected",
+      "observed": "Microphone connected",
+      "scenario": "ui_mic"
+    },
+    {
+      "check": "L4 UI: unplugged microphone is reported",
+      "pass": true,
+      "expected": "Microphone disconnected. Select a microphone and reconnect.",
+      "observed": "Microphone disconnected. Select a microphone and reconnect.",
+      "scenario": "ui_mic"
+    },
+    {
+      "check": "L4 UI: reconnecting restores the microphone",
+      "pass": true,
+      "expected": "Microphone connected",
+      "observed": "True",
+      "scenario": "ui_mic"
+    },
+    {
+      "check": "UI: the real room page goes live for the creator",
+      "pass": true,
+      "expected": "LIVE DEBATE",
+      "observed": "LIVE DEBATE",
+      "scenario": "ui_asr"
+    },
+    {
+      "check": "L8 UI: with no ASR adapter running, the room shows evaluation unavailable (never implied success)",
+      "pass": true,
+      "expected": "Evaluation unavailable...",
+      "observed": "Evaluation unavailable for this debate.",
+      "scenario": "ui_asr"
+    },
+    {
+      "check": "L8 API: evaluationStatus is unavailable",
+      "pass": true,
+      "expected": "unavailable",
+      "observed": "unavailable",
+      "scenario": "ui_asr"
+    }
+  ]
+}

@@ -1,6 +1,6 @@
 # M2 network, failure and acceptance evidence (M2-W4 to M2-W6)
 
-Status: **automated and PostgreSQL checks pass; live LiveKit, cross-network, TURN, browser and latency runs NOT yet performed.** M2-W5 and M2-W6 are not accepted until section 4 is filled in with real observations.
+Status: **automated, PostgreSQL and single-host live LiveKit/Chrome checks pass; cross-network, TURN and latency runs NOT yet performed.** M2-W5 and M2-W6 are not accepted until section 4 is filled in with real observations.
 
 ## 1. TURN / firewall requirements
 
@@ -56,22 +56,41 @@ Set `MEDIA_BIND_IP=0.0.0.0` (or the public interface) deliberately; the default 
 
 All use synthetic fixtures (no real LiveKit/Postgres).
 
-## 4. Live runs, to fill in with M3/M5 (not done)
+## 4. Live runs
 
-For each run record: date, build commit, host/region, browsers + versions, networks (e.g. campus Wi-Fi / 4G hotspot), ICE candidate type selected (`host`/`srflx`/`relay` from `chrome://webrtc-internals`), RTT, loss, jitter.
+**Run of 12 December 2026 (single host, loopback).** Harness: `backend/scripts/m2-live-e2e.py`; raw results: `evidence/m2-live-evidence-2026-12-12.json`. Build: branch `fix/m2-complete` + this change. Host: Linux x86_64, 2 CPU. Browsers: two Chrome 158 contexts with the fake audio device. SFU: LiveKit 1.9.6, advertising the host IP. API on PostgreSQL 16. Synthetic accounts. **Both browsers and the SFU shared one host, so ICE was `host`: this proves the application path, not a cross-network call, TURN, packet loss or latency.**
 
-| # | Scenario | Expected | Observed |
-|---|---|---|---|
-| L1 | Two browsers, different networks, UDP open | audio both ways, `srflx` or `host` | |
-| L2 | One side UDP-blocked | connects via `relay` (TURN-TLS) | |
-| L3 | Deny mic permission | start blocked, clear message | |
-| L4 | Unplug/switch mic mid-session | recover via device select | |
-| L5 | Disable Wi-Fi 20 s | reconnect, timer unchanged | |
-| L6 | Disable Wi-Fi 70 s | ends `disconnect` | |
-| L7 | `docker stop livekit` mid-session | ends `service_failure` | |
-| L8 | ASR adapter stopped | evaluation `unavailable` | |
-| L9 | Copy media token to a third account/browser | removed / 404 | |
-| L10 | Publish camera with human grant | rejected by SFU | |
+| # | Scenario | Expected | Observed (12 Dec, single host) | Status |
+|---|---|---|---|---|
+| L1 | Two browsers, different networks, UDP open | audio both ways, `srflx` or `host` | Audio both ways on one host: about 38 KB received per direction in 4 s. **Different networks not tested.** | partial |
+| L2 | One side UDP-blocked | connects via `relay` (TURN-TLS) | B limited to relay candidates and the SFU offered only TURN over TLS (no TURN/UDP). B's selected candidate: `relay`, relay protocol `tls`; audio both ways (more than 1 KB in 4 s each). TLS used a self-signed certificate that Chrome was told to trust. | pass on one host (a real UDP-blocking firewall was not used) |
+| L3 | Deny mic permission | start blocked, clear message | Real UI (built frontend, Chrome with the permission denied): alert `Microphone blocked. Allow microphone access in the browser, then try again.`; API `start` returned 409; the Start button stayed unavailable. | pass |
+| L4 | Unplug/switch mic mid-session | recover via device select | Real UI: microphone connected, then the capture track's `ended` event was fired (Chrome cannot unplug a fake device): alert `Microphone disconnected. Select a microphone and reconnect.`; pressing Connect microphone restored `Microphone connected`. | pass (simulated unplug) |
+| L5 | Network loss inside the grace | reconnect, timer unchanged | B left for 12 s: session stayed `active`, `endsAt` unchanged; B rejoined, showed `connected`, and A received B's audio again (38.6 KB in 4 s) | pass (media server path; no real Wi-Fi drop) |
+| L6 | Network loss over the grace | ends `disconnect` | B left and did not return: ended `disconnect` after 60 s; A's media closed; B's later token request refused with 409 | pass |
+| L7 | LiveKit stopped mid-session | ends `service_failure` | LiveKit killed with `kill -9`: ended `service_failure` after 5 s. (A plain SIGTERM is not an outage: LiveKit keeps serving until participants leave, and the debate then ended by its timer.) | pass |
+| L8 | ASR adapter stopped | evaluation `unavailable` | Real UI, no WhisperLiveKit adapter running: the creator's room page showed `Evaluation unavailable for this debate.` and the API reported `unavailable`. | pass (adapter absent, not stopped mid-debate) |
+| L9 | Media token for a third account | refused | A non-member's token request returned 404 and its room read 404. Copying a member's own token to another browser was not tested. | partial |
+| L10 | Publish camera with human grant | rejected by SFU | `PublishTrackError: insufficient permissions` | pass |
+
+Also observed (AT-03/AT-04): both humans published exactly one microphone track; server-set duration was 120.0 s; six concurrent finish calls from both members all returned 200 and left one terminal session (`user_end`); both browsers were disconnected after finish and a new media token returned 409; the timer ended a 120 s debate after 118 s as `timer` and closed both browsers' media.
+
+**Latency (measured 12 Dec, single host, 300 s each, 598 samples).** Sampled every second from `getStats()` in both browsers: ICE RTT, receiver jitter-buffer delay (jitterBufferDelay / jitterBufferEmittedCount) and packet loss. One-way estimate = RTT(A to SFU)/2 + RTT(SFU to B)/2 + jitter-buffer delay + 30 ms capture and playout.
+
+| Condition | RTT p50 / p95 | Jitter buffer | Estimated one-way p50 / p95 / max | Packet loss |
+| --- | --- | --- | --- | --- |
+| No impairment | 0.0 / 0.5 ms | 30 ms | 60 / 60.5 / 60.8 ms | 0 % |
+| 0.8 % random UDP loss (iptables, both directions) | 0.0 / 0.5 ms | 50 ms | 80 / 80.3 / 80.5 ms | 0.79 % |
+
+Both runs are under the 400 ms p95 target, but the network RTT was about 0 ms because no delay could be added here (`tc` is not installable in this sandbox). So the figures show what the application and jitter buffer add, not the target condition of RTT up to 100 ms. This is an estimate from receiver statistics, not mouth-to-ear measurement. Repeat with `LATENCY_SECONDS=300` between two real networks (or with `tc netem delay 50ms` on each side) and add the rows.
+
+**Still open before M2-W5/W6 can be accepted:**
+
+- L1 and L2 across two real networks (a real campus or corporate UDP block, a public TURN host and a certificate Chrome trusts without flags).
+- The latency table above with RTT up to 100 ms.
+- A clean `docker compose up` of this build. It was **not run**: the sandbox could start Docker, but Docker Hub (`registry-1.docker.io`) is blocked, so the postgres, livekit and caddy images could not be pulled. `docker compose config` also needs the secrets from `configure-local.py`.
+- L4 with a physically unplugged microphone and L8 with the adapter stopped mid-debate.
+- Firefox and Safari.
 
 **Latency (proposed target p95 one-way <400 ms at RTT ≤100 ms, loss <1%).** Measure, don't eyeball: read `remote-inbound-rtp.roundTripTime` and `inbound-rtp.jitterBufferDelay/jitterBufferEmittedCount` from `getStats()` every second for ≥5 min. One-way ≈ RTT/2 + jitter-buffer delay + ~20–40 ms capture/playout. Report p50/p95 and state the estimate method. If conditions exceed RTT 100 ms / loss 1%, record them and mark the target "not applicable", not "failed".
 
