@@ -1,4 +1,4 @@
-﻿import { useEffect } from "react";
+import { useEffect } from "react";
 import { Link, Outlet } from "react-router";
 import { ApiHealthProvider, apiStatusTone, useApiHealth, type ApiStatus } from "../lib/api-health";
 import { getCookie, refreshSessionRequest } from "../lib/auth-api";
@@ -102,6 +102,14 @@ export function AppShell() {
     if (!getCookie("room_csrf_token")) return;
     void refreshSessionRequest();
   }, [session]);
+
+  // Access tokens last 15 minutes and a debate can last 30, so renew while signed in.
+  const signedInAs = session?.userId;
+  useEffect(() => {
+    if (!signedInAs) return;
+    const timer = setInterval(() => void refreshSessionRequest(), 10 * 60_000);
+    return () => clearInterval(timer);
+  }, [signedInAs]);
 
   return (
     <ApiHealthProvider>

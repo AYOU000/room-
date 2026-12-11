@@ -337,6 +337,12 @@ M4's trusted backend adapter calls `runtime.asrAccess(sessionId)` while the sess
 
 **Grace.** A human missing from LiveKit gets `disconnectDeadline = now + 60 s` (proposed default). The debate timer never pauses. Presence returning (poll or webhook) clears the deadline. An expired deadline ends the session with `end_reason = disconnect`; a late return cannot resurrect it and is removed from media again.
 
+**Dependency failures.** A single LiveKit or database error does not end a debate. An active session ends `service_failure` only after five consecutive failed reconciliation passes (about five seconds when calls fail fast, longer if they time out). A success resets the count.
+
+**Access token renewal.** Access tokens last 15 minutes and a debate can last 30. The client renews every 10 minutes, serializes refresh calls (FR-03), retries one HTTP request refused with 401, and reopens the event socket with the new token when the server closes it with 1008. Renewal does not restart the LiveKit connection.
+
+**Abuse limits (SEC-06).** Login/register/legacy media token: `RATE_LIMIT_IP_MAX` (60 per IP per 15 min). All other requests: `RATE_LIMIT_API_MAX` (3000 per IP per 15 min), because the lobby polls every 2 s and the room every 5 s. Failed logins: five per account per 15 min. Room creation: ten per account per hour. All return 429 with `Retry-After`. Counters live in one API process and reset on restart.
+
 **Finish.** `POST /api/sessions/:id/finish` is idempotent (a second call returns the same terminal snapshot). On a 200 the API immediately revokes publication and removes both humans (`closeHumans`). The ASR service identity stays connected so Member 4's bounded drain (`LiveKitTranscription.finish`) can complete; afterwards the reconciliation tick hands the session to Member 4's evaluation worker (`worker.submit`, a durable once-only claim in `PrismaEvaluationStore`), deletes the media room (`closeMedia`) and moves `finishing -> ended` independently of LLM completion. The loop keeps sweeping until the issued grant expires (`mediaClosed`), so a connection re-created with a pre-end token is removed again.
 
 **Transcript and evaluation events** belong to Member 4: `transcript.segment` events plus `GET /api/sessions/:id/transcript` (see MEMBER-4 reports). M2 only owns sequencing and authorization of the shared `/api/events` socket.
@@ -345,4 +351,4 @@ M4's trusted backend adapter calls `runtime.asrAccess(sessionId)` while the sess
 
 **Deploy.** The runtime LiveKit config needs the `webhook:` block (see `configure-local.py` and `infra/livekit/livekit.production.example.yaml`); the `backend` service is already on the `media` network LiveKit uses. The migration also added `debate_sessions.finalizationTriggeredAt/finalizationAttempts`; they are currently unused (Member 4's durable claim replaced them) and may be dropped in a later migration.
 
-**Tested with in-memory fakes only** (`backend/scripts/session-recovery.test.ts`). Real LiveKit, Postgres row locking and a real second browser have not been exercised.
+**Tested** with in-memory fakes (`backend/scripts/session-recovery.test.ts`) and, on 11 December 2026, over HTTP and WebSocket against PostgreSQL 16 with a faked LiveKit service (`NETWORK-TESTS.md` section 7). Real LiveKit and browsers have not been exercised.

@@ -1,5 +1,6 @@
-﻿import { API_URL } from "./config";
+import { API_URL } from "./config";
 import {
+  getAuthSession,
   getStoredAvatar,
   setAuthSession,
   setStoredAvatar,
@@ -251,7 +252,22 @@ export async function registerRequest(input: {
   return next;
 }
 
-export async function refreshSessionRequest(): Promise<AuthSession | null> {
+let refreshing: Promise<AuthSession | null> | null = null;
+
+/**
+ * FR-03: refresh calls are serialized. The server revokes the whole token family when a rotated refresh
+ * token is presented twice, so concurrent callers share one request and tabs take turns through a lock.
+ */
+export function refreshSessionRequest(): Promise<AuthSession | null> {
+  refreshing ??= (async () => {
+    const locks = typeof navigator === "undefined" ? undefined : navigator.locks;
+    return locks ? await locks.request("room-session-refresh", rotateSession) : await rotateSession();
+  })().finally(() => { refreshing = null; });
+  return refreshing;
+}
+
+async function rotateSession(): Promise<AuthSession | null> {
+  const startedAs = getAuthSession()?.userId;
   const csrfToken = getCookie("room_csrf_token");
   if (!csrfToken) return null;
 
@@ -273,6 +289,8 @@ export async function refreshSessionRequest(): Promise<AuthSession | null> {
     if (!user?.id) return null;
 
     const next = buildSession(accessToken, user);
+    // Signed out meanwhile, or another tab signed a different account into the shared cookie: keep this tab as is.
+    if (startedAs && getAuthSession()?.userId !== next.userId) return null;
     setAuthSession(next);
     return next;
   } catch {

@@ -1,0 +1,11 @@
+# TURN for networks that block UDP (SRS OPS-02). Not used for local development.
+#   docker compose -f docker-compose.yml -f infra/docker-compose.turn.yml --profile production up -d
+# Needs: .local/livekit.yaml with the turn: block from infra/livekit/livekit.production.example.yaml,
+# TURN_CERT_DIR holding turn.crt and turn.key (never commit them), and MEDIA_BIND_IP set to a public interface.
+services:
+  livekit:
+    ports:
+      - '${MEDIA_BIND_IP:?set a public media interface}:3478:3478/udp'
+      - '${MEDIA_BIND_IP}:5349:5349'
+    volumes:
+      - ${TURN_CERT_DIR:?directory with turn.crt and turn.key}:/certs:ro

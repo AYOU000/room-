@@ -1,4 +1,5 @@
 import { API_URL } from '../../lib/config';
+import { freshToken } from '../../lib/auth-session';
 import { roomRequest, RoomApiError } from '../../lib/room-api';
 import type { TranscriptSegment } from './types';
 
@@ -55,6 +56,7 @@ export function subscribeTranscript(sessionId: string, accessToken: string, upda
   let stopped = false;
   let suspended = false;
   let backoffMs = 500;
+  let sent = accessToken;
 
   function clear() {
     clearConnection?.();
@@ -146,7 +148,9 @@ export function subscribeTranscript(sessionId: string, accessToken: string, upda
     }
 
     ws.onopen = () => {
-      if (current()) ws.send(JSON.stringify({ authorization: `Bearer ${accessToken}`, session_id: sessionId }));
+      if (!current()) return;
+      sent = freshToken(accessToken);
+      ws.send(JSON.stringify({ authorization: `Bearer ${sent}`, session_id: sessionId }));
     };
     ws.onmessage = ({ data }) => {
       if (!current()) return;
@@ -193,7 +197,7 @@ export function subscribeTranscript(sessionId: string, accessToken: string, upda
       discard();
       if (stopped || suspended || socket !== ws) return;
       update(null);
-      if (code === 1008) return;
+      if (code === 1008 && freshToken(accessToken) === sent) return; // refused, not merely expired
       retry = setTimeout(connect, backoffMs);
       backoffMs = Math.min(backoffMs * 2, 8000);
     };

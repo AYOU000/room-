@@ -8,7 +8,8 @@ export type SecurityConfig = {
   livekitApiKey?: string;
   livekitApiSecret?: string;
   livekitPublicUrl: string;
-  ipLimit: number;
+  ipLimit: number;   // credential attempts (register/login/legacy token) per IP per 15 min
+  apiLimit: number;  // all other requests per IP per 15 min; clients poll, so this is much higher
 };
 
 function isLoopback(url: URL): boolean {
@@ -53,13 +54,17 @@ export function loadSecurityConfig(env: NodeJS.ProcessEnv = process.env): Securi
   if (!Number.isSafeInteger(ipLimit) || ipLimit < 1 || ipLimit > 10_000) {
     throw new Error("RATE_LIMIT_IP_MAX must be an integer between 1 and 10000.");
   }
+  const apiLimit = Number(env.RATE_LIMIT_API_MAX ?? "3000");
+  if (!Number.isSafeInteger(apiLimit) || apiLimit < 1 || apiLimit > 100_000) {
+    throw new Error("RATE_LIMIT_API_MAX must be an integer between 1 and 100000.");
+  }
   const trustedProxies = (env.TRUSTED_PROXY_IPS ?? "").split(",").map((ip) => ip.trim()).filter(Boolean);
   if (trustedProxies.some((ip) => !isIPv4(ip))) {
     throw new Error("TRUSTED_PROXY_IPS must contain individual IPv4 addresses.");
   }
   return {
     environment: environment as SecurityConfig["environment"], allowedOrigins: origins,
-    trustedProxies, allowDevMediaTokens, livekitPublicUrl, ipLimit,
+    trustedProxies, allowDevMediaTokens, livekitPublicUrl, ipLimit, apiLimit,
     livekitApiKey: env.LIVEKIT_API_KEY, livekitApiSecret: env.LIVEKIT_API_SECRET,
   };
 }

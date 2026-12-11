@@ -56,6 +56,17 @@ describe("room lifecycle routes", () => {
     expect(service.createRoom).not.toHaveBeenCalled();
   });
 
+  it("limits one account to ten room creations per hour", async () => {
+    const service = createService();
+    const server = testApp(service, authenticate);
+    const create = () => request(server).post("/api/rooms").send({ title: "A valid debate topic" });
+    for (let i = 0; i < 10; i++) expect((await create()).status).toBe(201);
+    const limited = await create();
+    expect(limited.status).toBe(429);
+    expect(Number(limited.headers["retry-after"])).toBeGreaterThan(0);
+    expect(service.createRoom).toHaveBeenCalledTimes(10);
+  });
+
   it("leaves unrelated paths to the shared not-found handler", async () => {
     const response = await request(testApp(createService())).get("/not-a-room-route");
     expect(response.status).toBe(404);

@@ -169,7 +169,7 @@ describe("configuration guardrails", () => {
     { ALLOWED_ORIGINS: "https://room.example/path" },
     { NODE_ENV: "production", ALLOWED_ORIGINS: "http://room.example" },
     { NODE_ENV: "production", ALLOWED_ORIGINS: "https://room.example", LIVEKIT_PUBLIC_URL: "ws://media.example" },
-    { RATE_LIMIT_IP_MAX: "NaN" }, { TRUSTED_PROXY_IPS: "true" },
+    { RATE_LIMIT_IP_MAX: "NaN" }, { RATE_LIMIT_API_MAX: "0" }, { TRUSTED_PROXY_IPS: "true" },
     { ENABLE_DEV_MEDIA_TOKENS: "yes" },
     { ALLOWED_ORIGINS: "http://remote.example" },
     { LIVEKIT_PUBLIC_URL: "ws://10.0.0.2:7880" },
@@ -191,6 +191,14 @@ describe("shared limits and future feature patterns", () => {
     expect(response.status).toBe(429);
     expect(Number(response.headers["retry-after"])).toBeGreaterThan(0);
     expect((await request(server).get("/health")).status).toBe(200);
+  });
+  it("gives polling clients a separate, larger budget than credential attempts", async () => {
+    const server = app({ config: { ...config(), ipLimit: 2 } });
+    for (let i = 0; i < 100; i++) expect((await request(server).get("/not-a-route")).status).toBe(404);
+    expect(config().apiLimit).toBe(3000);
+    const capped = app({ config: { ...config(), apiLimit: 1 } });
+    await request(capped).get("/not-a-route");
+    expect((await request(capped).get("/not-a-route")).status).toBe(429);
   });
   it("expires counters and rejects new keys when storage is saturated", async () => {
     let time = 0;

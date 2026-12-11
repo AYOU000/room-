@@ -57,13 +57,13 @@ function LiveRoom({ auth, roomId }: { auth: AuthSession; roomId: string }) {
     };
     void refresh();
     return () => { stopped = true; controller.abort(); clearTimeout(timer); };
-  }, [roomId, auth.accessToken]);
+  }, [roomId]); // eslint-disable-line react-hooks/exhaustive-deps -- requests read the newest token
 
   const sessionId = room?.session.id;
   useEffect(() => {
     if (!sessionId) return;
     return subscribeSession(sessionId, auth.accessToken, snapshot => { if (snapshot.room.id === roomId) apply(snapshot); });
-  }, [sessionId, roomId, auth.accessToken]);
+  }, [sessionId, roomId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const state = room?.session.state;
   const active = state === "active";

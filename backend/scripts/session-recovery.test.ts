@@ -203,6 +203,45 @@ describe('finish, media shutdown and M4 hand-off', () => {
   });
 });
 
+describe('failure paths (M2-W5)', () => {
+  const failing = (w: ReturnType<typeof world>) => w.spies[0]!.mockRejectedValue(new Error('livekit unreachable'));
+
+  it('survives a short LiveKit blip and resets the failure count on success', async () => {
+    const w = world();
+    const list = w.spies[0]!;
+    for (let round = 0; round < 2; round++) {
+      failing(w);
+      for (let i = 0; i < 4; i++) await w.runtime.tick();
+      list.mockImplementation(async () => [FIRST, SECOND].map(identity => ({ identity, tracks: [] })) as never);
+      await w.runtime.tick();
+    }
+    expect(w.session.state).toBe('ACTIVE');
+  });
+
+  it('interrupts the debate when LiveKit stays unreachable', async () => {
+    const w = world();
+    failing(w);
+    for (let i = 0; i < 4; i++) await w.runtime.tick();
+    expect(w.session.state).toBe('ACTIVE');
+    await w.runtime.tick();
+    expect(w.session.endReason).toBe('SERVICE_FAILURE');
+    expect(w.session.state).not.toBe('ACTIVE');
+  });
+
+  it('a join webhook arriving after the grace expired ends the debate instead of clearing the deadline', async () => {
+    const w = world();
+    w.participants[0].audioConnected = false;
+    w.participants[0].disconnectDeadline = new Date(T0.getTime() + 60_000);
+    at(61_000);
+    const body = JSON.stringify({ id: 'late', event: 'participant_joined', createdAt: Math.floor(Date.now() / 1000) + 1,
+      room: { name: `room_${SID}` }, participant: { identity: FIRST } });
+    const token = new AccessToken(KEY, SECRET);
+    token.sha256 = createHash('sha256').update(body).digest('base64');
+    await w.runtime.handleWebhook(body, await token.toJwt());
+    expect(w.session).toMatchObject({ state: 'FINISHING', endReason: 'DISCONNECT' });
+  });
+});
+
 describe('LiveKit webhooks', () => {
   async function signed(w: ReturnType<typeof world>, event: Record<string, unknown>) {
     const body = JSON.stringify(event);

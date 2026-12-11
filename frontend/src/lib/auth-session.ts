@@ -1,4 +1,4 @@
-﻿import { useSyncExternalStore } from "react";
+import { useSyncExternalStore } from "react";
 
 export type AuthSession = {
   userId: string;
@@ -31,6 +31,14 @@ export function updateAuthSession(patch: Partial<AuthSession>) {
 
 export function getAuthSession(): AuthSession | null {
   return session;
+}
+
+/**
+ * Access tokens are replaced every few minutes. Long-lived work (polling, sockets, audio) was started with
+ * an older string, so it asks for the newest one at the moment of use instead of restarting.
+ */
+export function freshToken(fallback: string): string {
+  return session?.accessToken ?? fallback;
 }
 
 export function useAuthSession() {

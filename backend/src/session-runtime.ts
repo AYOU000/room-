@@ -29,6 +29,9 @@ export function sessionRuntime(db: PrismaClient, service: PrismaRoomLifecycleSer
   const clients = new Map<WebSocket, { user: string; session: string; authorization: string; alive: boolean }>();
   const openRecognizer = process.env.WHISPERLIVEKIT_URL ? whisperLiveKit(process.env.WHISPERLIVEKIT_URL) : undefined;
   const captures = new Map<string, LiveKitTranscription>();
+  const mediaFailures = new Map<string, number>();
+  let lastPrune = 0;
+  const MAX_MEDIA_FAILURES = 5; // consecutive 1 s ticks before a dependency counts as unrecoverable
   const eventQueues = new Map<string, { tail: Promise<void>; pending: number }>();
   let verifyAuthorization: ((header?: string) => Promise<string>) | undefined;
   let closeEvents: (() => void) | undefined;
@@ -60,6 +63,12 @@ export function sessionRuntime(db: PrismaClient, service: PrismaRoomLifecycleSer
 
   /** Shared by the poll loop and the webhook path. A reconnect inside the grace clears the deadline. */
   async function applyPresence(sessionId: string, userId: string, present: boolean, now: Date) {
+    const before = await db.sessionParticipant.findUnique({ where: { sessionId_userId: { sessionId, userId } } });
+    // A return after the grace expired must not clear the deadline and resurrect the debate.
+    if (present && before?.disconnectDeadline && before.disconnectDeadline <= now) {
+      await service.endSession(sessionId, 'DISCONNECT', now);
+      return;
+    }
     await service.markAudioConnection(sessionId, userId, present); // clears disconnectDeadline when present
     if (present) return;
     const row = await db.sessionParticipant.findUnique({ where: { sessionId_userId: { sessionId, userId } }, include: { session: true } });
@@ -341,7 +350,11 @@ export function sessionRuntime(db: PrismaClient, service: PrismaRoomLifecycleSer
       const now = new Date();
       await store.reconcile(recoveryCutoff);
       recoveryCutoff = undefined;
-      const sessions = await db.debateSession.findMany({ where: { OR: [{ state: { in: ['WAITING', 'ACTIVE', 'FINISHING'] } }, { state: { in: ['ENDED', 'CANCELLED'] }, OR: [{ mediaClosed: false }, { evaluationStatus: 'PENDING' }] }] }, include: { room: true, participants: { orderBy: { slot: 'asc' } } } });
+      if (now.getTime() - lastPrune >= 3_600_000) {
+        lastPrune = now.getTime();
+        await db.mediaWebhookEvent.deleteMany({ where: { receivedAt: { lt: new Date(now.getTime() - 86_400_000) } } });
+      }
+      const sessions = await db.debateSession.findMany({ where: { OR: [{ state: { in: ['WAITING', 'ACTIVE', 'FINISHING'] } }, { state: { in: ['ENDED', 'CANCELLED'] }, OR: [{ mediaClosed: false }, { evaluationStatus: { in: ['PENDING', 'PROCESSING'] } }] }] }, include: { room: true, participants: { orderBy: { slot: 'asc' } } } });
       await Promise.all(sessions.map(async session => {
         try {
           if (session.state === 'WAITING' && session.room.inviteExpiresAt <= now) await service.cancelRoom(session.roomId, session.room.creatorId, now);
@@ -355,13 +368,14 @@ export function sessionRuntime(db: PrismaClient, service: PrismaRoomLifecycleSer
               if (error?.code === 'not_found' || error?.status === 404) return [];
               throw error;
             });
-            const membership = await db.sessionParticipant.findMany({ where: { sessionId: session.id }, select: { userId: true } });
+            // Fresh rows: the deadlines read before the LiveKit call may be stale.
+            const membership = await db.sessionParticipant.findMany({ where: { sessionId: session.id }, select: { userId: true, disconnectDeadline: true } });
             for (const peer of connected) {
               if (!membership.some(p => p.userId === peer.identity) && !(current.state === 'ACTIVE' && peer.identity === `asr_${session.id}`)) {
                 await media.removeParticipant(roomName(session.id), peer.identity);
               }
             }
-            for (const participant of session.participants) {
+            for (const participant of membership) {
               if (current.state === 'ACTIVE' && participant.disconnectDeadline && participant.disconnectDeadline <= now) {
                 await service.endSession(session.id, 'DISCONNECT', now);
                 break;
@@ -370,7 +384,9 @@ export function sessionRuntime(db: PrismaClient, service: PrismaRoomLifecycleSer
             }
           }
           current = await db.debateSession.findUniqueOrThrow({ where: { id: session.id } });
-          if (['FINISHING', 'ENDED', 'CANCELLED'].includes(current.state)) {
+          // A closed session stays in the sweep only so subscribers hear processing -> completed/failed.
+          const settled = current.state !== 'FINISHING' && current.mediaClosed && current.evaluationStatus !== 'PENDING';
+          if (!settled && ['FINISHING', 'ENDED', 'CANCELLED'].includes(current.state)) {
             await closeHumans(session.id); // nobody may keep publishing; the ASR identity stays for the bounded drain
             const ids = session.participants.map(p => p.userId);
             const members: Members | null = ids.length === 2 ? [ids[0], ids[1]] : null;
@@ -386,11 +402,17 @@ export function sessionRuntime(db: PrismaClient, service: PrismaRoomLifecycleSer
             // Keep closing a room recreated by an already-issued token until its grant expires.
             if (!current.mediaGrantExpiresAt || current.mediaGrantExpiresAt <= now) await db.debateSession.update({ where: { id: session.id }, data: { mediaClosed: true } });
           }
+          mediaFailures.delete(session.id);
           // Delivery failures must not terminate an otherwise healthy session.
           void broadcastState(session.id, session.roomId, session.room.creatorId)?.catch(() => {
             for (const [socket, client] of clients) if (client.session === session.id) socket.close(1013);
           });
         } catch {
+          // One LiveKit or database blip is not "unrecoverable": retry on the next ticks before ending the debate.
+          const failed = (mediaFailures.get(session.id) ?? 0) + 1;
+          mediaFailures.set(session.id, failed);
+          if (session.state !== 'ACTIVE' && session.state !== 'FINISHING') return;
+          if (session.state === 'ACTIVE' && failed < MAX_MEDIA_FAILURES) return;
           // A failed media dependency cannot leave an active discussion running indefinitely.
           await finishCapture(session.id, null, session.topicSnapshot, null);
           await service.endSession(session.id, 'SERVICE_FAILURE', now);

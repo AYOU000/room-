@@ -73,7 +73,7 @@ function SignedInLobby({auth}: {auth:AuthSession}) {
   };
   void refresh();
   return () => {stopped=true;controller.abort();clearTimeout(timer);};
- },[roomId,auth.accessToken]);
+ },[roomId]); // eslint-disable-line react-hooks/exhaustive-deps -- a renewed token must not reset consent or the invite code
  const sessionId = room?.session.id;
  const navigate = useNavigate();
  const liveState = room?.session.state;
@@ -84,7 +84,7 @@ function SignedInLobby({auth}: {auth:AuthSession}) {
   return subscribeSession(sessionId, auth.accessToken, snapshot => {
    if (snapshot.room.id === roomId && !pending.current) apply(snapshot);
   });
- }, [sessionId, roomId, auth.accessToken]);
+ }, [sessionId, roomId]); // eslint-disable-line react-hooks/exhaustive-deps
  async function perform(task:()=>Promise<void>) {
   if (pending.current) return;
   pending.current=true; revision.current++; setBusy(true);setError('');

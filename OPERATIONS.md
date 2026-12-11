@@ -40,15 +40,19 @@ docker build --secret id=proxy_ca,src="$CODEX_PROXY_CERT" -t room-frontend ./fro
 
 The Node install steps extend trust via NODE_EXTRA_CA_CERTS only while the mount exists. Do not copy the CA or credentials into image layers, disable TLS, or bypass Prisma checksums. If runtime migration needs the session CA, use a temporary Compose override that mounts the CA read-only and sets NODE_EXTRA_CA_CERTS for the migration service. Retain migration failure as a startup failure; do not substitute manual SQL and claim native migration success. This branch's isolated core deployment completed native Prisma migrate deploy successfully.
 
+## Local accounts and limits
+
+Login and registration are mounted only when `AUTH_JWT_SECRET` has at least 32 characters. `configure-local.py` now generates it. If your `.env` was created earlier, add one yourself (for example `openssl rand -hex 32`). Passwords are hashed with Argon2id; older scrypt hashes still verify. See `ROOM-TIMER-MEDIA-CONTRACTS.md` section 13 for the rate limits.
+
 ## HTTPS/WSS, ICE and TURN
 
 Outside development loopback use NODE_ENV=production, exact HTTPS ALLOWED_ORIGINS, WSS LIVEKIT_PUBLIC_URL and strong non-placeholder signing credentials. The API rejects remote plaintext origins/media URLs. Configure real APP_DOMAIN and MEDIA_DOMAIN DNS, then use `docker compose --profile production up -d --build --wait`. Caddy terminates HTTPS/WSS and restricts browser connect-src to the configured media host; its admin endpoint and access logs are disabled. Actual DNS/ACME/public HTTPS has not been exercised here.
 
 Default host publications are loopback web 8080, LiveKit signaling TCP 7880, RTC TCP 7881 and UDP 7882. PostgreSQL, API and ASR have no published host port. Keep raw 7880 signaling loopback-only behind TLS. For remote ICE, configure the advertised/public media address and use_external_ip in the ignored runtime LiveKit file, review NAT/firewall rules, and deliberately select MEDIA_BIND_IP. Open only reviewed HTTPS/ACME/media ports.
 
-Member 2/operator must test two browsers on different networks. Restricted networks can require a separately deployed, reviewed TURN service, TLS certificate, short-lived credentials and documented relay port ranges. TURN is not silently included. No browser audio/latency assertion follows from a successful LiveKit management API check.
+Member 2/operator must test two browsers on different networks. Restricted networks need TURN: add the `turn:` block from `infra/livekit/livekit.production.example.yaml` to `.local/livekit.yaml`, provide a certificate, and start with `docker compose -f docker-compose.yml -f infra/docker-compose.turn.yml --profile production up -d` (set `TURN_CERT_DIR` and `MEDIA_BIND_IP`). TURN is not enabled by default. No browser audio/latency assertion follows from a successful LiveKit management API check.
 
-Frontend proxy IP and API trust are configured together by FRONTEND_PROXY_IP within EDGE_SUBNET. nginx overwrites forwarding headers. Behind Caddy, the API deliberately sees Caddy's address unless a separately reviewed trusted-hop policy is added. Do not trust arbitrary forwarded chains; test shared-NAT fairness. Multiple API replicas require shared atomic rate counters.
+Frontend proxy IP and API trust are configured together by FRONTEND_PROXY_IP within EDGE_SUBNET. nginx overwrites forwarding headers. Behind Caddy, nginx accepts the client address only from Caddy's fixed address (`TLS_PROXY_IP`, default 172.30.50.11; change `frontend/nginx.conf` too if you move the subnet), so rate limits apply per client rather than to the proxy. Do not trust arbitrary forwarded chains; test shared-NAT fairness. Multiple API replicas require shared atomic rate counters.
 
 ## Transcription and provider gates
 

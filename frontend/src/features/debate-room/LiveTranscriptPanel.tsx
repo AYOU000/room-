@@ -12,7 +12,8 @@ export function LiveTranscript({ sessionId, accessToken, participants }: {
   useEffect(() => {
     setView(null);
     return subscribeTranscript(sessionId, accessToken, setView);
-  }, [sessionId, accessToken]);
+    // A renewed token must not restart the feed (roomRequest and the socket read the newest one).
+  }, [sessionId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return view ? <TranscriptPanel {...view} participants={participants} /> : null;
 }

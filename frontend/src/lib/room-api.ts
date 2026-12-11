@@ -1,4 +1,6 @@
 import { API_URL } from './config';
+import { refreshSessionRequest } from './auth-api';
+import { freshToken, getAuthSession } from './auth-session';
 export type RoomSnapshot = {
  room: { id: string; creatorId: string; title: string; description: string | null; durationSeconds: number };
  session: { id: string; state: 'waiting'|'active'|'finishing'|'ended'|'cancelled'; endsAt: string | null; serverTime: string; evaluationStatus: string; endReason?: 'timer'|'user_end'|'disconnect'|'service_failure' | null };
@@ -12,7 +14,10 @@ export class RoomApiError extends Error {
  }
 }
 export async function roomRequest<T>(token: string, path: string, method = 'GET', body?: unknown, signal?: AbortSignal): Promise<T> {
- const response = await fetch(`${API_URL}/api${path}`, {method, signal, headers: {Authorization:`Bearer ${token}`, ...(body !== undefined ? {'Content-Type':'application/json'} : {})}, ...(body !== undefined ? {body:JSON.stringify(body)} : {})});
+ const send = () => fetch(`${API_URL}/api${path}`, {method, signal, headers: {Authorization:`Bearer ${freshToken(token)}`, ...(body !== undefined ? {'Content-Type':'application/json'} : {})}, ...(body !== undefined ? {body:JSON.stringify(body)} : {})});
+ let response = await send();
+ // An expired token (for example after the laptop slept) is renewed once; a 401 is rejected before any effect, so retrying is safe.
+ if (response.status === 401 && getAuthSession() && await refreshSessionRequest()) response = await send();
  if (!response.ok) { const error = await response.json().catch(() => ({})); throw new RoomApiError(error.error?.code ?? 'REQUEST_FAILED',response.status); }
  return response.status === 204 ? undefined as T : response.json();
 }

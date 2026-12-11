@@ -1,6 +1,6 @@
-# M2-W4 network, failure and event-ordering tests
+# M2 network, failure and acceptance evidence (M2-W4 to M2-W6)
 
-Status: **automated parts pass; live cross-network/TURN/latency runs NOT yet performed.** Do not mark acceptance passed until section 4 is filled in with real observations.
+Status: **automated and PostgreSQL checks pass; live LiveKit, cross-network, TURN, browser and latency runs NOT yet performed.** M2-W5 and M2-W6 are not accepted until section 4 is filled in with real observations.
 
 ## 1. TURN / firewall requirements
 
@@ -42,10 +42,12 @@ Set `MEDIA_BIND_IP=0.0.0.0` (or the public interface) deliberately; the default 
 | Device change | selecting another device reconnects with `deviceId: exact` | `device` effect dep |
 | Temporary network loss (<60 s) | LiveKit reconnects; server sets disconnectDeadline = +60 s; timer **not** paused; return clears deadline | `session-runtime.ts` tick |
 | Loss ≥60 s | session ends `disconnect`; media room deleted, new grants cannot publish (state ≠ ACTIVE) | tick, `endSession`, `humanToken` |
-| LiveKit API outage | active session ends `service_failure` (terminal, not silent) | tick catch |
+| Short LiveKit/database blip | debate continues | tick failure counter |
+| LiveKit API outage (5 consecutive passes) | active session ends `service_failure` (terminal, not silent) | tick catch |
+| Access token expires mid-debate | renewed without dropping audio; event socket reopens | `auth-api.ts`, `session-events.ts`, `liveTranscript.ts` |
 | ASR outage / no adapter | evaluationStatus `unavailable`, never implied success | tick finalization |
 | WS drop (non-1008) | client reconnects after 1.5 s, keeps sequence floor, lobby re-GETs room | `session-events.ts` |
-| WS 1008 (auth/membership) | no reconnect loop | `session-events.ts` |
+| WS 1008 (auth/membership) | one reconnect with a renewed token, then stops | `session-events.ts` |
 
 ## 3. Automated tests added
 
@@ -86,3 +88,22 @@ For each run record: date, build commit, host/region, browsers + versions, netwo
 - **M4 live checks:** real WhisperLiveKit attribution on two tracks and DeepSeek evaluation are Member 4's acceptance gates (see MEMBER-4 reports).
 - **Auth:** the room page uses the existing bearer session (`useAuthSession`); registration/login is M1's.
 - Unverified against a real LiveKit/Postgres/browser: everything above is unit/mocked-tested only.
+
+## 7. Evidence run, 11 December 2026
+
+Environment: Linux sandbox, Node 22, PostgreSQL 16 from system packages, **LiveKit replaced by an in-memory fake**. All 12 migration SQL files were applied with `psql` and Prisma ran with the `pg` driver adapter because the engine download was blocked. This does **not** verify `npm run db:deploy`, the native Prisma engine, Docker images or the SFU.
+
+Passed over real HTTP and WebSocket:
+
+- Registration stores an Argon2id hash.
+- Three concurrent joins: exactly one admitted, two participants stored.
+- Start refused before readiness; create, join, ready, preflight and start succeed.
+- Event socket delivers the active server state.
+- Members get a microphone-only publish grant; an outsider gets 404.
+- Leaving and rejoining inside the grace keeps the debate and its deadline.
+- Six concurrent finish calls: one end instant, one terminal session, media room deleted, no new grant.
+- Expired grace ends `disconnect`; expired timer ends `timer`; lasting LiveKit failure ends `service_failure`.
+- A new API instance reads the live session from the database.
+
+Still needed for acceptance: `docker compose up` on a clean checkout, then L1 to L10 with two browsers and the latency measurement.
+
