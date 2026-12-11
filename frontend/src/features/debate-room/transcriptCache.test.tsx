@@ -57,4 +57,43 @@ describe("temporary transcript cache (FR-16 to FR-18)", () => {
     expect(view.container.querySelector("img")).toBeNull();
     act(() => view.unmount());
   });
+
+  class Socket {
+    static last: Socket;
+    onopen?: () => void; onmessage?: (e: { data: string }) => void; onclose?: (e: { code: number }) => void;
+    constructor() { Socket.last = this; }
+    send() {} close() {}
+    state(sequence: number, state: string) {
+      act(() => this.onmessage!({ data: JSON.stringify({ session_id: "one", sequence, type: "session.state",
+        payload: { session: { state, transcriptStatus: "capturing" } } }) }));
+    }
+  }
+  const segment = { sessionId: "one", segmentId: "s2", participantId: "bob", attributionStatus: "verified", revision: 0,
+    startMs: 0, endMs: 5, text: "from the server", isFinal: true };
+  function live() {
+    vi.stubGlobal("WebSocket", Socket);
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ sequence: 1, segments: [segment], status: "capturing" }))));
+    setAuthSession({ userId: "alice", accessToken: "t" });
+    return render(<LiveTranscript sessionId="one" accessToken="t" participants={[]}
+      endsAt="2030-01-01T00:10:00Z" serverTime="2030-01-01T00:00:00Z" />);
+  }
+
+  it("matches the server after a reconnect and deletes the copy when the debate ends", async () => {
+    writeTranscript("alice", "one", later(), [line]);
+    live();
+    Socket.last.state(1, "active");
+    expect(await screen.findByText("from the server")).toBeInTheDocument();
+    expect(readTranscript("alice", "one")?.map(s => s.text)).toEqual(["from the server"]);
+    Socket.last.state(2, "finishing");
+    expect(stored()).toEqual([]);
+    expect(screen.queryByText("from the server")).not.toBeInTheDocument();
+  });
+
+  it("keeps showing live text and warns when storage is blocked", async () => {
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("blocked"); });
+    live();
+    Socket.last.state(1, "active");
+    expect(await screen.findByText("from the server")).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("can't keep a temporary copy");
+  });
 });
