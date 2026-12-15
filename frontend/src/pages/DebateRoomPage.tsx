@@ -16,7 +16,8 @@ import { startAudioStats, summarize, type AudioSample } from "../lib/audio-stats
 import { useAuthSession, type AuthSession } from "../lib/auth-session";
 import { roomRequest, type RoomSnapshot } from "../lib/room-api";
 import { subscribeSession } from "../lib/session-events";
-import { useDiscussionAudio } from "../lib/useDiscussionAudio";
+import { useSessionAudio } from "../lib/SessionAudioLayout";
+import type { useDiscussionAudio } from "../lib/useDiscussionAudio";
 
 const evaluationText: Record<string, string> = {
   pending: "Evaluation pending.",
@@ -69,14 +70,14 @@ function LiveRoom({ auth, roomId }: { auth: AuthSession; roomId: string }) {
   const state = room?.session.state;
   const active = state === "active";
   const opponentInfo = room?.participants.find(p => p.participantId !== auth.userId);
-  const audio = useDiscussionAudio({ token: auth.accessToken, sessionId: sessionId ?? "", active, opponentId: opponentInfo?.participantId, autoReconnect: true });
+  const audio = useSessionAudio({ sessionId: sessionId ?? "", active, opponentId: opponentInfo?.participantId, autoReconnect: true });
 
   // Join audio automatically once the session is active; a blocked mic or failure waits for the user.
   const autoStarted = useRef(false);
   useEffect(() => {
     if (active && !autoStarted.current) { autoStarted.current = true; audio.start(); }
-    if (!active && audio.enabled) audio.stop();
-  }, [active]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (state && !active && audio.enabled) audio.stop();
+  }, [active,state]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The live transcript (Member 4's panel) clears itself when the session leaves ACTIVE (FR-17).
   useEffect(() => { if (state && state !== "active") setConfirmOpen(false); }, [state]);
@@ -163,7 +164,7 @@ function LiveRoom({ auth, roomId }: { auth: AuthSession; roomId: string }) {
             onEnd={() => setConfirmOpen(true)}
           />
           {audio.status === "connected" && <button type="button" className="text-left text-xs underline" onClick={audio.startPlayback}>Can't hear your opponent? Enable playback</button>}
-          <div ref={audio.audio} />
+
           <StatsProbe room={audio.room} />
         </div>
         <LiveTranscript sessionId={room.session.id} accessToken={auth.accessToken} participants={participants}

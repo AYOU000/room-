@@ -1,0 +1,5 @@
+# This build needs only its recipe and the application-owned runtime guard.
+# Exclude local configuration, credentials, fixtures and any future model files.
+**
+!WhisperLiveKit.Dockerfile
+!room_asr_guard.py

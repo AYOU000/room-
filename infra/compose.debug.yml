@@ -1,0 +1,9 @@
+# Apply last, after the existing local networking override. No credentials here.
+services:
+  backend:
+    environment:
+      EVALUATION_APPROVED: 'false'
+      EVIDENCE_LIVE_APPROVED: 'false'
+      EVIDENCE_MODE: offline
+      CONSENT_VERSION: privacy-evidence-v2
+      RATE_LIMIT_IP_MAX: '60'

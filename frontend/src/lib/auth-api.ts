@@ -260,14 +260,16 @@ let refreshing: Promise<AuthSession | null> | null = null;
  */
 export function refreshSessionRequest(): Promise<AuthSession | null> {
   refreshing ??= (async () => {
+    const original = getAuthSession();
+    const rotate = () => rotateSession(original);
     const locks = typeof navigator === "undefined" ? undefined : navigator.locks;
-    return locks ? await locks.request("room-session-refresh", rotateSession) : await rotateSession();
+    return locks ? await locks.request("room-session-refresh", rotate) : await rotate();
   })().finally(() => { refreshing = null; });
   return refreshing;
 }
 
-async function rotateSession(): Promise<AuthSession | null> {
-  const startedAs = getAuthSession()?.userId;
+async function rotateSession(original: AuthSession | null): Promise<AuthSession | null> {
+  if (getAuthSession() !== original) return null;
   const csrfToken = getCookie("room_csrf_token");
   if (!csrfToken) return null;
 
@@ -290,7 +292,7 @@ async function rotateSession(): Promise<AuthSession | null> {
 
     const next = buildSession(accessToken, user);
     // Signed out meanwhile, or another tab signed a different account into the shared cookie: keep this tab as is.
-    if (startedAs && getAuthSession()?.userId !== next.userId) return null;
+    if (getAuthSession() !== original || (original && original.userId !== next.userId)) return null;
     setAuthSession(next);
     return next;
   } catch {

@@ -12,8 +12,9 @@ async function main() {
   const users: string[] = Array.from({ length: 4 }, () => randomUUID());
   const [creator, ...guests] = users;
   const tokens = new Map(users.map(id => [id, randomUUID()]));
+  const service = new PrismaRoomLifecycleService(prisma);
   const app = createApp({
-    roomService: new PrismaRoomLifecycleService(prisma),
+    roomService: service,
     audit: () => {},
     authenticateUser(req, res, next) {
       const identity = users.find(id => req.get("Authorization") === `Bearer ${tokens.get(id)}`);
@@ -45,16 +46,46 @@ async function main() {
     for (const id of [creator, guest]) {
       await api.post(path + "/ready").set(auth(id)).send({ ready: true, consentVersion: "privacy-v1" }).expect(200);
     }
+    const prepare = () => service.prepareStart(room.room.id, creator, "privacy-v1", new Date());
+    await assert.rejects(prepare, {code: "AUDIO_NOT_CONNECTED"});
+    const connectMics = () => prisma.sessionParticipant.updateMany({where:{sessionId:room.session.id},
+      data:{audioConnected:true, microphoneReady:true, audioObservedAt:new Date()}});
+    await connectMics();
+    assert.equal((await prepare()).session.state, "waiting");
     const { body: edited } = await api.patch(path).set(auth(creator)).send({ durationSeconds: 900 }).expect(200);
     assert.deepEqual(edited.participants.map((p: {ready:boolean}) => p.ready), [false, false]);
+    for (const id of [creator, guest]) {
+      await api.post(path + "/ready").set(auth(id)).send({ready:true, consentVersion:"privacy-v1"}).expect(200);
+    }
+    await connectMics();
+    const prepared = await prepare();
     await api.post(path + "/leave").set(auth(guest)).send({}).expect(204);
     await join(outsider, room.inviteCode).expect(200);
+    for (const id of [creator, outsider]) {
+      await api.post(path + "/ready").set(auth(id)).send({ready:true, consentVersion:"privacy-v1"}).expect(200);
+    }
+    await connectMics();
+    assert.equal((await prepare()).participants[1]?.participantId, outsider);
+    // Same room settings and fresh preflight, but the capture still belongs to the previous guest.
+    await assert.rejects(service.startRoom(room.room.id, creator, "privacy-v1", new Date(),
+      prepared), {code:"STATE_CONFLICT"});
+    assert.equal((await prepare()).session.state, "waiting");
     await api.post(path + "/leave").set(auth(creator)).send({}).expect(204);
     assert.equal((await api.get(path).set(auth(outsider)).expect(200)).body.session.state, "cancelled");
     assert.equal((await join(guest, room.inviteCode).expect(404)).body.error.code, "INVITE_INVALID");
     const { body: expired } = await create();
     await prisma.room.update({ where: { id: expired.room.id }, data: { inviteExpiresAt: new Date(0) } });
     assert.equal((await join(guest, expired.inviteCode).expect(404)).body.error.code, "INVITE_INVALID");
+    const {body: fresh} = await create();
+    await join(guest, fresh.inviteCode).expect(200);
+    for (const id of [creator,guest]) await service.setReady(fresh.room.id,id,"privacy-v1",true,new Date());
+    await prisma.sessionParticipant.updateMany({where:{sessionId:fresh.session.id},
+      data:{audioConnected:true,microphoneReady:true,audioObservedAt:new Date()}});
+    const authorized = await service.prepareStart(fresh.room.id,creator,"privacy-v1",new Date());
+    const active = await service.startRoom(fresh.room.id,creator,"privacy-v1",new Date(),authorized);
+    assert.equal(active.session.state,"active");
+    assert.equal(Number(active.session.endsAt)-Number(active.session.startedAt),fresh.room.durationSeconds*1000);
+    console.log("Startup checks passed for current microphones, changed membership and the server timer.");
     console.log("AT-02 passed: racing guests 200/409/409, two distinct persisted slots. Permissions, retry, ready reset, replacement, cancellation and expiry passed.");
   } finally {
     try {

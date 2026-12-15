@@ -37,10 +37,13 @@ function MemberResult({ auth, sessionId }: { auth: AuthSession; sessionId: strin
     let timer: ReturnType<typeof setTimeout>;
     let loading = false;
     let terminal = false;
+    let failures = 0;
+    let nextAttemptAt = 0;
     async function refresh() {
-      if (loading || terminal || controller.signal.aborted) return;
+      if (loading || terminal || controller.signal.aborted || Date.now() < nextAttemptAt) return;
       loading = true;
       clearTimeout(timer);
+      let delay = 5000;
       try {
         const next = await roomRequest<Result>(auth.accessToken, '/sessions/' + encodeURIComponent(sessionId) + '/result', 'GET', undefined, controller.signal);
         if (controller.signal.aborted) return;
@@ -55,14 +58,16 @@ function MemberResult({ auth, sessionId }: { auth: AuthSession; sessionId: strin
         }
         setResult(next);
         setError('');
+        failures = 0;
       } catch (cause) {
         if (controller.signal.aborted) return;
         terminal = cause instanceof RoomApiError && [401, 403, 404].includes(cause.status);
         setResult(null);
         setError(cause instanceof RoomApiError ? cause.message : 'Unable to load the result. Reconnecting…');
+        delay = Math.max(Math.min(60000, 5000 * 2 ** Math.min(++failures, 4)), cause instanceof RoomApiError ? cause.retryAfterMs : 0);
       } finally {
         loading = false;
-        if (!terminal && !controller.signal.aborted) timer = setTimeout(refresh, 5000);
+        if (!terminal && !controller.signal.aborted) { nextAttemptAt = failures ? Date.now() + delay : 0; timer = setTimeout(refresh, delay); }
       }
     }
     void refresh();

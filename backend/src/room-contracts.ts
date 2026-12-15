@@ -7,6 +7,7 @@ export const endReasonSchema = z.enum(['timer', 'user_end', 'disconnect', 'servi
 const timestamp = z.union([z.date(), z.iso.datetime()]);
 const transcriptStatus = z.enum(['capturing', 'degraded', 'unavailable']);
 export const roomSnapshotSchema = z.strictObject({
+  requiredConsentVersion: z.enum(['privacy-v1', 'privacy-evidence-v2']).optional(),
   room: z.strictObject({ id: uuidSchema, status: z.enum(['waiting', 'active', 'closed', 'cancelled']), creatorId: uuidSchema, title: z.string(), description: z.string().nullable(), durationSeconds: z.number().int().min(120).max(1800) }),
   session: z.strictObject({ id: uuidSchema, state: sessionStateSchema, evaluationStatus: evaluationStatusSchema, startedAt: timestamp.nullable(), endsAt: timestamp.nullable(), endedAt: timestamp.nullable(), endReason: endReasonSchema.nullable(), serverTime: timestamp, transcriptStatus: transcriptStatus.optional() }),
   participants: z.array(z.strictObject({ participantId: uuidSchema, slot: z.union([z.literal(1), z.literal(2)]), ready: z.boolean(), consentVersion: z.string().nullable(), connection: z.enum(['connected', 'disconnected']) })).max(2),

@@ -34,12 +34,13 @@ export function createRoomRouter(options: {
   authenticate?: RequestHandler;
   consentVersion?: string;
   now?: () => Date;
+  startRoom?: RoomLifecycleService['startRoom'];
   onSessionState?: (snapshot: RoomSnapshot) => void;
 }) {
   const router = Router();
   const authenticate = options.authenticate ?? authenticateMember1;
   const consentVersion = options.consentVersion ?? "privacy-v1";
-  const notice = consentVersion === "privacy-evidence-v2" ? {requiredConsentVersion: consentVersion} : {};
+  const notice = {requiredConsentVersion: consentVersion};
   const now = options.now ?? (() => new Date());
   // SRS SEC-06: ten room creations per account per hour.
   const createLimit = createRateLimiter({ limit: 10, windowMs: 60 * 60_000, key: (req) => String(req.res?.locals.authenticatedUserId) });
@@ -57,7 +58,7 @@ export function createRoomRouter(options: {
 
   router.post("/api/rooms/:roomId/cancel", authenticate, validateBody(emptyBodySchema), async (req, res) => {
     if (!options.service.cancelRoom) throw new AppError(503, "SERVICE_UNAVAILABLE");
-    res.json(await options.service.cancelRoom(pathUuid(req.params.roomId), authenticatedUserId(res), now()));
+    res.json({ ...await options.service.cancelRoom(pathUuid(req.params.roomId), authenticatedUserId(res), now()), ...notice });
   });
 
   // Member 1 replaces the default fail-closed middleware with verified auth.
@@ -97,7 +98,7 @@ export function createRoomRouter(options: {
   });
 
   router.post("/api/rooms/:roomId/start", authenticate, validateBody(emptyBodySchema), async (req, res) => {
-    const snapshot = await options.service.startRoom(
+    const snapshot = await (options.startRoom ?? options.service.startRoom.bind(options.service))(
       pathUuid(req.params.roomId), authenticatedUserId(res), consentVersion, now(),
     );
     options.onSessionState?.(snapshot);

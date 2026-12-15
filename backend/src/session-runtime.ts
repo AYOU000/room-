@@ -3,7 +3,8 @@ import { configuredEvidence } from './live-evidence.js';
 import { EvaluationWorker } from './evaluation-worker.js';
 import { configuredProvider } from './evaluation-provider.js';
 import { PrismaEvaluationStore } from './evaluation-store.js';
-import { prepareInput, type Members } from './evaluation-contracts.js';
+import { finalizeCapture } from './capture-finalization.js';
+import type { Members } from './evaluation-contracts.js';
 import { z } from 'zod';
 import { randomUUID } from 'node:crypto';
 import { AccessToken, RoomServiceClient, TrackType, TrackSource, WebhookReceiver, type WebhookEvent } from 'livekit-server-sdk';
@@ -19,7 +20,8 @@ import { whisperLiveKit } from './whisper-livekit.js';
 import type { Segment } from './transcript-buffer.js';
 import type { SecurityConfig } from './security-config.js';
 
-export function sessionRuntime(db: PrismaClient, service: PrismaRoomLifecycleService, config: SecurityConfig) {
+export function sessionRuntime(db: PrismaClient, service: PrismaRoomLifecycleService, config: SecurityConfig,
+  consentVersion = process.env.CONSENT_VERSION ?? 'privacy-v1') {
   const store = new PrismaEvaluationStore(db);
   const worker = new EvaluationWorker(store, configuredProvider(), process.env.EVALUATION_CONSENT_VERSION, configuredEvidence());
   const internalUrl = process.env.LIVEKIT_INTERNAL_URL ?? 'http://livekit:7880';
@@ -29,6 +31,7 @@ export function sessionRuntime(db: PrismaClient, service: PrismaRoomLifecycleSer
   const clients = new Map<WebSocket, { user: string; session: string; authorization: string; alive: boolean }>();
   const openRecognizer = process.env.WHISPERLIVEKIT_URL ? whisperLiveKit(process.env.WHISPERLIVEKIT_URL) : undefined;
   const captures = new Map<string, LiveKitTranscription>();
+  const starting = new Map<string, Promise<RoomSnapshot>>();
   const mediaFailures = new Map<string, number>();
   let lastPrune = 0;
   const MAX_MEDIA_FAILURES = 5; // consecutive 1 s ticks before a dependency counts as unrecoverable
@@ -144,11 +147,12 @@ export function sessionRuntime(db: PrismaClient, service: PrismaRoomLifecycleSer
       const participant = session.participants.find(p => p.userId === user);
       if (!participant) throw new AppError(404, 'NOT_FOUND');
       if (session.state !== 'WAITING' && !publishable(session)) throw new AppError(409, 'STATE_CONFLICT');
-      if (!participant.isReady || !participant.consentAt || participant.consentVersion !== (process.env.CONSENT_VERSION ?? 'privacy-v1')) throw new AppError(403, 'FORBIDDEN');
+      if (!participant.isReady || !participant.consentAt || participant.consentVersion !== consentVersion) throw new AppError(403, 'FORBIDDEN');
       const token = new AccessToken(config.livekitApiKey, config.livekitApiSecret, { identity: user, ttl: '5m' });
-      token.addGrant({ roomJoin: true, room: roomName(id), canPublish: session.state === 'ACTIVE', canPublishSources: [TrackSource.MICROPHONE], canSubscribe: true, canPublishData: false, canUpdateOwnMetadata: false, roomAdmin: false, roomRecord: false });
+      const canPublish = session.state === 'ACTIVE' || !!captures.get(id)?.isPreparing;
+      token.addGrant({ roomJoin: true, room: roomName(id), canPublish, canPublishSources: [TrackSource.MICROPHONE], canSubscribe: session.state === 'ACTIVE', canPublishData: false, canUpdateOwnMetadata: false, roomAdmin: false, roomRecord: false });
       await tx.debateSession.update({ where: { id }, data: { mediaGrantExpiresAt: new Date(Date.now() + 300000), mediaClosed: false } });
-      return { sessionId: id, participantId: user, roomName: roomName(id), grantMode: session.state === 'ACTIVE' ? 'active' : 'preflight', token: await token.toJwt(), serverUrl: config.livekitPublicUrl };
+      return { sessionId: id, participantId: user, roomName: roomName(id), grantMode: canPublish ? 'active' : 'preflight', token: await token.toJwt(), serverUrl: config.livekitPublicUrl };
     });
   }
   // Trusted M4 process only. Re-read publications after reconnect; track SIDs can change.
@@ -214,8 +218,10 @@ export function sessionRuntime(db: PrismaClient, service: PrismaRoomLifecycleSer
       const initial = await tx.debateSession.findUnique({ where: { id } });
       if (!initial) throw new AppError(404, 'NOT_FOUND');
       await tx.$queryRaw`SELECT id FROM rooms WHERE id = ${initial.roomId}::uuid FOR UPDATE`;
-      const session = await tx.debateSession.findUniqueOrThrow({ where: { id } });
-      if (!publishable(session)) throw new AppError(409, 'STATE_CONFLICT');
+      const session = await tx.debateSession.findUniqueOrThrow({ where: { id }, include: {participants:true} });
+      const preparing = session.state === 'WAITING' && captures.get(id)?.isPreparing &&
+        session.participants.length === 2 && session.participants.every(p => p.isReady && p.consentAt && p.consentVersion === consentVersion);
+      if (!publishable(session) && !preparing) throw new AppError(409, 'STATE_CONFLICT');
       const token = new AccessToken(config.livekitApiKey, config.livekitApiSecret, { identity: `asr_${id}`, ttl: '5m' });
       token.addGrant({ roomJoin: true, room: roomName(id), canPublish: false, canSubscribe: true, canPublishData: false, canUpdateOwnMetadata: false, roomAdmin: false, roomRecord: false, hidden: true });
       await tx.debateSession.update({ where: { id }, data: { mediaGrantExpiresAt: new Date(Date.now() + 300000), mediaClosed: false } });
@@ -228,7 +234,7 @@ export function sessionRuntime(db: PrismaClient, service: PrismaRoomLifecycleSer
 
   function transcriptStatus(id: string) {
     const capture = captures.get(id);
-    if (!capture?.active) return 'unavailable';
+    if (!capture?.active || capture.isPreparing) return 'unavailable';
     return capture.degraded ? 'degraded' : 'capturing';
   }
 
@@ -281,13 +287,14 @@ export function sessionRuntime(db: PrismaClient, service: PrismaRoomLifecycleSer
       const snapshot = await service.readRoom(roomId, user, new Date());
       await broadcast(id, 'session.state', () => ({
         ...snapshot,
+        requiredConsentVersion: consentVersion,
         session: { ...snapshot.session, transcriptStatus: transcriptStatus(id) },
       }));
     }, 64);
     return task ?? Promise.reject(new Error('Session delivery queue full'));
   }
 
-  function startCapture(id: string, members: string[], startedAt: Date | null, endsAt: Date | null, recovered = false) {
+  function startCapture(id: string, members: string[], startedAt: Date | null, endsAt: Date | null, recovered = false, preparing = false) {
     if (stopped || !openRecognizer || captures.has(id) || !startedAt || !endsAt || endsAt.getTime() <= Date.now() ||
         members.length !== 2) return;
     const capture = new LiveKitTranscription(id, members, startedAt.getTime(), endsAt.getTime(), openRecognizer,
@@ -303,23 +310,62 @@ export function sessionRuntime(db: PrismaClient, service: PrismaRoomLifecycleSer
         else reconnect();
       }, () => {
         if (captures.get(id) === capture) captures.delete(id);
-      });
-    if (recovered) capture.buffer.markGap();
+      }, preparing);
+    if (recovered) capture.buffer.markGap('RUNTIME_RECOVERY');
     captures.set(id, capture);
     void capture.connect(rtcUrl, () => asrToken(id));
+    return capture;
+  }
+
+  async function startRoom(roomId: string, user: string, version: string, now: Date) {
+    // Validate authorization and consent before granting publication or opening ASR.
+    // Revalidate under the room lock after preparation; never hold a DB lock while waiting for media.
+    const snapshot = await service.prepareStart(roomId, user, version, now);
+    if (snapshot.session.state !== 'waiting') return snapshot;
+    const id = snapshot.session.id;
+    const pending = starting.get(id);
+    if (pending) return pending;
+    const task = (async () => {
+      const members = snapshot.participants.map(p => p.participantId);
+      const preparedAt = new Date();
+      const capture = startCapture(id, members, preparedAt,
+        new Date(preparedAt.getTime() + snapshot.room.durationSeconds * 1000), false, true);
+      if (openRecognizer && !capture) throw new AppError(503, 'SERVICE_UNAVAILABLE');
+      try {
+        const grant = async (canSubscribe: boolean) => {
+          const results = await Promise.allSettled(members.map(identity => media.updateParticipant(roomName(id), identity,
+            {permission:{canPublish:true,canPublishSources:[TrackSource.MICROPHONE],canSubscribe,canPublishData:false}})));
+          if (results.some(result => result.status === 'rejected')) throw new Error('Media grant failed');
+        };
+        if (capture) {
+          await grant(false);
+          await capture.waitUntilReady();
+        }
+        if (stopped) throw new Error('Runtime stopped');
+        const active = await service.startRoom(roomId, user, version, new Date(), snapshot);
+        if (active.session.state !== 'active' || !active.session.startedAt || !active.session.endsAt) throw new Error('Start cancelled');
+        capture?.activate(active.session.startedAt.getTime(), active.session.endsAt.getTime());
+        await grant(true);
+        return active;
+      } catch {
+        capture?.dispose();
+        if (captures.get(id) === capture) captures.delete(id);
+        await Promise.allSettled(members.map(identity => media.updateParticipant(roomName(id), identity,
+          {permission:{canPublish:false,canSubscribe:false,canPublishData:false}})));
+        await service.endSession(id, 'SERVICE_FAILURE', new Date());
+        console.info(JSON.stringify({event:'capture.start_failed',reason:'CAPTURE_START_BARRIER_FAILED'}));
+        throw new AppError(409, 'AUDIO_NOT_CONNECTED');
+      }
+    })();
+    starting.set(id, task);
+    try { return await task; } finally { starting.delete(id); }
   }
 
   async function finishCapture(id: string, endedAt: Date | null, topic: string, members: Members | null) {
     const capture = captures.get(id);
-    if (!capture) return { input: null, captureComplete: false };
     try {
-      if (!endedAt || !members) return { input: null, captureComplete: false };
-      await capture.finish(endedAt.getTime());
-      const segments = capture.buffer.evaluationInput();
-      return { input: segments ? prepareInput(topic, segments, members) : null,
-        captureComplete: capture.buffer.captureComplete };
+      return await finalizeCapture(capture, endedAt?.getTime() ?? null, topic, members);
     } finally {
-      capture.dispose();
       captures.delete(id);
     }
   }
@@ -371,7 +417,7 @@ export function sessionRuntime(db: PrismaClient, service: PrismaRoomLifecycleSer
             // Fresh rows: the deadlines read before the LiveKit call may be stale.
             const membership = await db.sessionParticipant.findMany({ where: { sessionId: session.id }, select: { userId: true, disconnectDeadline: true } });
             for (const peer of connected) {
-              if (!membership.some(p => p.userId === peer.identity) && !(current.state === 'ACTIVE' && peer.identity === `asr_${session.id}`)) {
+              if (!membership.some(p => p.userId === peer.identity) && !((current.state === 'ACTIVE' || captures.get(session.id)?.isPreparing) && peer.identity === `asr_${session.id}`)) {
                 await media.removeParticipant(roomName(session.id), peer.identity);
               }
             }
@@ -389,11 +435,14 @@ export function sessionRuntime(db: PrismaClient, service: PrismaRoomLifecycleSer
           if (!settled && ['FINISHING', 'ENDED', 'CANCELLED'].includes(current.state)) {
             // Nobody may keep publishing; the ASR identity stays for the bounded drain. A LiveKit outage here must
             // not throw away the transcript, so media shutdown is retried on later ticks until it succeeds.
+            if (current.endedAt) void captures.get(session.id)?.finish(current.endedAt.getTime());
             await closeHumans(session.id).catch(() => {});
             const ids = session.participants.map(p => p.userId);
             const members: Members | null = ids.length === 2 ? [ids[0], ids[1]] : null;
             const capture = await finishCapture(session.id, current.state === 'FINISHING' ? current.endedAt : null, current.topicSnapshot, members);
             if (current.evaluationStatus === 'PENDING' && current.endedAt) {
+              console.info(JSON.stringify({event:'capture.finalized',sessionId:session.id,
+                endReason:current.endReason,...capture.diagnostics}));
               const claimed = worker.submit({ sessionId: session.id, endedAt: current.endedAt,
                 captureComplete: capture.captureComplete, members }, capture.input);
               capture.input = null;
@@ -470,6 +519,6 @@ export function sessionRuntime(db: PrismaClient, service: PrismaRoomLifecycleSer
     server.on('close', shutdown);
     void tick().catch(() => console.error('Session recovery failed'));
   }
-  return { routes, attach, asrTracks, asrAccess, asrToken, tick, onSessionState, shutdown,
+  return { routes, attach, asrTracks, asrAccess, asrToken, tick, onSessionState, startRoom, shutdown,
     closeHumans, closeMedia, applyPresence, handleWebhook, webhookRoute };
 }

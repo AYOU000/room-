@@ -16,6 +16,116 @@ async function withProvider(run: (server: WebSocketServer, url: string) => Promi
 }
 
 describe('WhisperLiveKit streaming transport', () => {
+  it('distinguishes a punctuation-only decoder cursor from recognized speech', () => withProvider(async(server,url)=>{
+    const received=vi.fn(), failed=vi.fn();
+    server.on('connection',ws=>{
+      ws.send(JSON.stringify({type:'Metadata',duration:0}));
+      ws.on('message',(_data,binary)=>{
+        if(binary) return;
+        ws.send(JSON.stringify({type:'Results',start:0,duration:1,is_final:true,
+          channel:{alternatives:[{transcript:'...'}]}}));
+        ws.send(JSON.stringify({type:'Metadata',duration:1})); ws.close(1000);
+      });
+    });
+    const stream=await whisperLiveKit(url)(received,new AbortController().signal,failed);
+    await stream.write(Buffer.alloc(32000));
+    await stream.close();
+    expect(received).not.toHaveBeenCalled();
+    expect(failed).not.toHaveBeenCalled();
+    expect(stream.diagnostics?.()).toMatchObject({lastFinalEndMs:1000,lastLexicalEndMs:0,
+      lexicalFinals:0,nonSpeechFinals:1,summaryReceived:true});
+  }));
+  it.each(['ASR_DECODER_NO_PROGRESS','ASR_INFERENCE_FAILED'])('fails closed on %s even if followed by a summary', reason=>withProvider(async(server,url)=>{
+    const received=vi.fn(), failed=vi.fn();
+    server.on('connection',ws=>{
+      ws.send(JSON.stringify({type:'Metadata',duration:0}));
+      ws.on('message',(_data,binary)=>{
+        if(binary) return;
+        ws.send(JSON.stringify({type:'Error',code:reason}));
+        ws.send(JSON.stringify({type:'Metadata',duration:0})); ws.close(1000);
+      });
+    });
+    const stream=await whisperLiveKit(url)(received,new AbortController().signal,failed);
+    await expect(stream.close()).rejects.toThrow('ASR drain incomplete');
+    expect(failed).toHaveBeenCalledExactlyOnceWith(reason);
+    expect(received).not.toHaveBeenCalled();
+    expect(stream.diagnostics?.().summaryReceived).toBe(false);
+  }));
+  it('keeps an idle socket alive without inventing PCM or summary duration',()=>withProvider(async(server,url)=>{
+    vi.useFakeTimers({toFake:['Date','setInterval','clearInterval']});
+    const controls:string[]=[];
+    const failed=vi.fn();
+    server.on('connection',ws=>{
+      ws.send(JSON.stringify({type:'Metadata',duration:0}));
+      ws.on('message',(data,binary)=>{
+        expect(binary).toBe(false);
+        const control=JSON.parse(data.toString()).type;
+        controls.push(control);
+        if(control==='CloseStream') {ws.send(JSON.stringify({type:'Metadata',duration:0}));ws.close(1000);}
+      });
+    });
+    try {
+      const stream=await whisperLiveKit(url)(vi.fn(),new AbortController().signal,failed);
+      await vi.advanceTimersByTimeAsync(35000);
+      await stream.close();
+      expect(controls).toEqual(['KeepAlive','KeepAlive','KeepAlive','CloseStream']);
+      expect(failed).not.toHaveBeenCalled();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {vi.useRealTimers();}
+  }));
+  it('rejects a mismatched processed-audio summary with a safe reason',()=>withProvider(async(server,url)=>{
+    const failed=vi.fn();
+    server.on('connection',ws=>{
+      ws.send(JSON.stringify({type:'Metadata',duration:0}));
+      ws.on('message',(_data,binary)=>{
+        if(!binary) {ws.send(JSON.stringify({type:'Metadata',duration:0.01}));ws.close(1000);}
+      });
+    });
+    const stream=await whisperLiveKit(url)(vi.fn(),new AbortController().signal,failed);
+    await stream.write(Buffer.alloc(640));
+    await expect(stream.close()).rejects.toThrow('ASR drain incomplete');
+    expect(failed).toHaveBeenCalledExactlyOnceWith('ASR_SUMMARY_MISMATCH');
+  }));
+  it('ignores a late punctuation revision at the last word boundary without losing drain', () => withProvider(async (server, url) => {
+    const received = vi.fn();
+    const failed = vi.fn();
+    server.on('connection', ws => {
+      ws.send(JSON.stringify({type:'Metadata',duration:0}));
+      ws.on('message', (_data,binary) => {
+        if (binary) return;
+        // words=[] uses the last final word end, with duration zero.
+        for (const [start,duration,transcript] of [[0,1,'The first sentence'],[1,0,'.'],[1,1,'The final sentence']]) {
+          ws.send(JSON.stringify({type:'Results',start,duration,is_final:true,channel:{alternatives:[{transcript}]}}));
+        }
+        ws.send(JSON.stringify({type:'Metadata',duration:2})); ws.close(1000);
+      });
+    });
+    const stream = await whisperLiveKit(url)(received,new AbortController().signal,failed);
+    await stream.write(Buffer.alloc(64000));
+    await stream.close();
+    expect(received.mock.calls.map(([segment])=>segment.text)).toEqual(['The first sentence','The final sentence']);
+    expect(failed).not.toHaveBeenCalled();
+  }));
+  it('filters punctuation and exact repeated deliveries, preserving words and real repetition', () => withProvider(async (server, url) => {
+    const received = vi.fn();
+    const failed = vi.fn();
+    server.on('connection', ws => {
+      ws.send(JSON.stringify({ type:'Metadata', duration:0 }));
+      ws.on('message', (_data,binary) => {
+        if (binary) return;
+        for (const [start,text] of [[0,'...？！—'],[0.02,'你好'],[0.02,'你好'],[0.04,'你好'],[0.06,'42']]) {
+          ws.send(JSON.stringify({type:'Results',start,duration:0.02,is_final:true,channel:{alternatives:[{transcript:text}]}}));
+        }
+        ws.send(JSON.stringify({type:'Metadata',duration:0.08})); ws.close(1000);
+      });
+    });
+    const stream = await whisperLiveKit(url)(received,new AbortController().signal,failed);
+    await stream.write(Buffer.alloc(2560));
+    await stream.close();
+    expect(received.mock.calls.map(([segment]) => segment.text)).toEqual(['你好','你好','42']);
+    expect(received.mock.calls.map(([segment]) => [segment.startMs,segment.endMs])).toEqual([[20,40],[40,60],[60,80]]);
+    expect(failed).not.toHaveBeenCalled();
+  }));
   it('sends mono PCM and receives final speech during a successful drain', () => withProvider(async (server, url) => {
     const received = vi.fn();
     const failed = vi.fn();

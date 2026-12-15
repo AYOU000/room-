@@ -10,6 +10,10 @@ const snapshot = {
 };
 const event = { event_id: id, session_id: id, type: 'session.state', sequence: 1, server_time: new Date().toISOString(), payload: snapshot };
 describe('room wire contracts', () => {
+ it.each(['privacy-v1', 'privacy-evidence-v2'])('preserves the consent notice %s through event validation', requiredConsentVersion => {
+  const parsed = sessionEventSchema.parse({...event, payload:{...snapshot,requiredConsentVersion}});
+  expect(parsed.payload).toHaveProperty('requiredConsentVersion', requiredConsentVersion);
+ });
  it('accepts the exact snake_case envelope and serializes a snapshot', () => {
    expect(sessionEventSchema.safeParse(JSON.parse(JSON.stringify(event))).success).toBe(true);
  });

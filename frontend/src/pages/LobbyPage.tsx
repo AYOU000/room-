@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { useAuthSession, type AuthSession } from '../lib/auth-session';
-import { roomRequest, type RoomSnapshot } from '../lib/room-api';
+import { roomRequest, RoomApiError, type RoomSnapshot } from '../lib/room-api';
 import { LiveTranscript } from '../features/debate-room/LiveTranscriptPanel';
 import { removeSessionTranscript } from '../features/debate-room/transcriptCache';
 
@@ -41,10 +41,16 @@ function SignedInLobby({auth}: {auth:AuthSession}) {
  const message = (e:unknown) => setError(e instanceof Error ? e.message : 'Connection failed. Try again.');
  const settings = useRef('');
  const newest = useRef(-Infinity);
+ const notice = useRef<{ roomId: string; version: RoomSnapshot['requiredConsentVersion'] } | null>(null);
+ const lastLiveState = useRef(0);
  const apply = (snapshot:RoomSnapshot) => {
   const stamp = Date.parse(snapshot.session.serverTime);
   if (stamp < newest.current) return;
   if (Number.isFinite(stamp)) newest.current = stamp;
+  // Older event servers omit metadata. Absence must not revoke a known notice.
+  const version = snapshot.requiredConsentVersion ?? (notice.current?.roomId === snapshot.room.id ? notice.current.version : 'privacy-v1');
+  notice.current = { roomId: snapshot.room.id, version };
+  snapshot = { ...snapshot, requiredConsentVersion: version };
   const signature = JSON.stringify([snapshot.requiredConsentVersion,snapshot.room.id,snapshot.room.title,snapshot.room.description,snapshot.room.durationSeconds]);
   if (settings.current !== signature) {
    setConsent(false);
@@ -57,20 +63,33 @@ function SignedInLobby({auth}: {auth:AuthSession}) {
  };
  useEffect(() => {
   newest.current = -Infinity;
+  lastLiveState.current = 0;
+  notice.current = null;
+  settings.current = '';
   setRoom(null); setConsent(false); setError('');
   if (!roomId) {
    settings.current = '';
    setTopic(''); setDescription(''); setMinutes(10); setCode(''); setInvite(null);
    return;
   }
+ }, [roomId]);
+ useEffect(() => {
+  if (!roomId) return;
   const controller = new AbortController();
   let stopped = false;
+  let failures = 0;
   let timer:ReturnType<typeof setTimeout>;
   const refresh = async () => {
+   if (Date.now() - lastLiveState.current < 10000) { timer = setTimeout(refresh, 5000); return; }
    const version = revision.current;
-   try { const snapshot = await roomRequest<RoomSnapshot>(auth.accessToken,`/rooms/${encodeURIComponent(roomId)}`,'GET',undefined,controller.signal); if (!stopped && !pending.current && version === revision.current) apply(snapshot); }
-   catch(e) {if (!stopped) message(e);}
-   if (!stopped) timer = setTimeout(refresh,2000);
+   let delay = 5000;
+   try { const snapshot = await roomRequest<RoomSnapshot>(auth.accessToken,`/rooms/${encodeURIComponent(roomId)}`,'GET',undefined,controller.signal); if (!stopped && !pending.current && version === revision.current) { apply(snapshot); setError(''); } failures = 0; }
+   catch(e) {
+    if (!stopped) message(e);
+    delay = Math.max(Math.min(60000, 5000 * 2 ** Math.min(++failures, 4)), e instanceof RoomApiError ? e.retryAfterMs : 0);
+    if (e instanceof RoomApiError && [401,403,404].includes(e.status)) return;
+   }
+   if (!stopped) timer = setTimeout(refresh,delay);
   };
   void refresh();
   return () => {stopped=true;controller.abort();clearTimeout(timer);};
@@ -84,8 +103,9 @@ function SignedInLobby({auth}: {auth:AuthSession}) {
  useEffect(() => { if (liveState === 'active' && roomId) navigate(`/room/${encodeURIComponent(roomId)}`); }, [liveState, roomId, navigate]);
  useEffect(() => {
   if (!sessionId || !roomId) return;
+  lastLiveState.current = 0;
   return subscribeSession(sessionId, auth.accessToken, snapshot => {
-   if (snapshot.room.id === roomId && !pending.current) apply(snapshot);
+   if (snapshot.room.id === roomId && !pending.current) { lastLiveState.current = Date.now(); apply(snapshot); }
   });
  }, [sessionId, roomId]); // eslint-disable-line react-hooks/exhaustive-deps
  async function perform(task:()=>Promise<void>) {

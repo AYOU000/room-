@@ -12,7 +12,7 @@ vi.mock("../features/debate-room/LiveTranscriptPanel", () => ({
 vi.mock("livekit-client", () => {
   class Room {
     remoteParticipants = new Map();
-    localParticipant = { publishTrack: vi.fn(async () => {}) };
+    localParticipant = { permissions: {canPublish: true}, trackPublications: new Map(), publishTrack: vi.fn(async () => {}) };
     on() { return this; }
     removeAllListeners() {}
     connect = vi.fn(async () => {});
@@ -54,6 +54,7 @@ const snapshot = (state: string, extra: Record<string, unknown> = {}) => ({
 let current: ReturnType<typeof snapshot>;
 const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
   if (url.endsWith("/media-token")) return new Response(JSON.stringify({ token: "lk", serverUrl: "wss://media.example", grantMode: "active" }));
+  if (url.endsWith("/start")) return new Response(JSON.stringify(current));
   if (url.endsWith("/finish")) { current = snapshot("ended", { endReason: "user_end", serverTime: "2030-01-01T00:01:00.000Z" }); return new Response(JSON.stringify(current)); }
   if (init?.method === "GET" || !init?.method) return new Response(JSON.stringify(current));
   return new Response(null, { status: 204 });
@@ -76,6 +77,28 @@ describe("DebateRoomPage (live)", () => {
     await vi.waitFor(() => expect(screen.getByRole("timer")).toHaveTextContent("05:00"));
     await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining("/sessions/session-1/media-token"), expect.anything()));
     expect(screen.getByRole("region", { name: /live transcript/i })).toHaveTextContent("session-1");
+  });
+
+  it("keeps one live microphone through the lobby handoff and releases it on finish", async () => {
+    const user = userEvent.setup();
+    current = snapshot("waiting");
+    const stop = vi.fn();
+    vi.mocked(createLocalAudioTrack).mockClear().mockResolvedValueOnce({
+      mediaStreamTrack: { readyState: "live" }, stop, isMuted: false,
+    } as unknown as Awaited<ReturnType<typeof createLocalAudioTrack>>);
+    const { router } = renderRoute("/lobby?room=room-1");
+    await user.click(await screen.findByRole("button", { name: "Connect microphone" }));
+    await screen.findByText("Microphone connected");
+    current = snapshot("active");
+    await user.click(screen.getByRole("button", { name: "Start discussion" }));
+    await screen.findByRole("button", { name: /end debate/i });
+    expect(router.state.location.pathname).toBe("/room/room-1");
+    expect(createLocalAudioTrack).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls.filter(([url]) => url.endsWith("/media-token"))).toHaveLength(1);
+    expect(stop).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: /end debate/i }));
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: /end debate/i }));
+    await vi.waitFor(() => expect(stop).toHaveBeenCalledTimes(1));
   });
 
   it("warns when the opponent drops and the timer keeps running", async () => {
