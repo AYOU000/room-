@@ -1,0 +1,21 @@
+# Parakeet instead of Whisper for the private transcription service. CPU only, English only.
+#
+# 1. Download the model once (about 660 MB unpacked) into .local/parakeet, which Git ignores:
+#    https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8.tar.bz2
+#    https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx
+#    The folder needs: encoder.int8.onnx decoder.int8.onnx joiner.int8.onnx tokens.txt silero_vad.onnx
+#    encoder sha256: 92a10bd9c23936ea0566c29f963bc57c2a5df4261b6a8921c39abea66557ca8b
+# 2. Set WHISPERLIVEKIT_URL=ws://transcription:8000 in .env (same as for Whisper).
+# 3. docker compose -f docker-compose.yml -f infra/compose.parakeet.yml --profile transcription up -d --build
+#
+# Leave this file out of the command to go back to Whisper. Nothing else changes.
+services:
+  transcription:
+    image: room-transcription-parakeet
+    build:
+      dockerfile: Parakeet.Dockerfile
+    command: ['python', '/opt/room/parakeet_server.py']
+    environment:
+      ASR_THREADS: ${ASR_THREADS:-4}
+    volumes:
+      - ${PARAKEET_MODEL_DIR:-./.local/parakeet}:/models:ro
