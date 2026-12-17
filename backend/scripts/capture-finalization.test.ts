@@ -89,6 +89,32 @@ describe('canonical capture finalization',()=>{
   expect(capture.buffer.snapshot(a)).toBeNull();
   expect(JSON.stringify(result.diagnostics)).not.toMatch(/private-topic|synthetic|00000000|TR_/);
  });
+ it.each([5000,5001])('reports the five-second SRS boundary without dropping valid finals at %i ms',async delay=>{
+  const {started}=await fixture(()=>false,true,delay);
+  await vi.advanceTimersByTimeAsync(4500);
+  clearInterval(clock);
+  const ending=finalizeCapture(capture,started+4500,'fixture',[a,b]);
+  await vi.advanceTimersByTimeAsync(delay);
+  const result=await ending;
+  expect(result.diagnostics).toMatchObject({
+   asrDrainMs:delay,endToFreezeMs:delay,withinSrsDrainLimit:delay<=5000,
+   eligible:true,captureComplete:true,frozen:true,speakers:[{finalWords:50},{finalWords:50}]
+  });
+  expect(result.input).not.toBeNull();
+ });
+
+ it('includes a delayed finish notification in the end-to-freeze measurement',async()=>{
+  const {started}=await fixture(()=>false,true,4500);
+  await vi.advanceTimersByTimeAsync(4000);
+  clearInterval(clock);
+  await vi.advanceTimersByTimeAsync(800);
+  const ending=finalizeCapture(capture,started+4000,'fixture',[a,b]);
+  await vi.advanceTimersByTimeAsync(4500);
+  expect((await ending).diagnostics).toMatchObject({
+   asrDrainMs:4500,endToFreezeMs:5300,withinSrsDrainLimit:false,eligible:true
+  });
+ });
+
  it('distinguishes insufficient words from incomplete audio capture',async()=>{
   const {started}=await fixture(()=>false,false);
   await vi.advanceTimersByTimeAsync(4500);clearInterval(clock);
@@ -162,6 +188,8 @@ describe('capture startup barrier acceptance', () => {
     await ready;
 
     expect(capture.isPreparing).toBe(true);
+    expect(capture.preparingFor([b, a])).toBe(true);
+    expect(capture.preparingFor([a, a])).toBe(false);
     expect(write).not.toHaveBeenCalled();
 
     const started = Date.now();
@@ -170,6 +198,7 @@ describe('capture startup barrier acceptance', () => {
     await vi.advanceTimersByTimeAsync(100);
 
     expect(capture.isPreparing).toBe(false);
+    expect(capture.preparingFor([a, b])).toBe(false);
     expect(write).toHaveBeenCalled();
     expect(capture.buffer.captureComplete).toBe(true);
   });

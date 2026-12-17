@@ -1,4 +1,5 @@
 import type { AudioFrame, Room, RemoteTrack, RemoteTrackPublication } from '@livekit/rtc-node' with { 'resolution-mode': 'import' };
+import { SRS_DRAIN_LIMIT_MS } from './capture-diagnostics.js';
 import { TranscriptBuffer, type Recognition, type Segment } from './transcript-buffer.js';
 import { TranscriptionAdapter, type OpenRecognizer } from './transcription-adapter.js';
 
@@ -32,6 +33,9 @@ export class LiveKitTranscription {
   }
 
   get isPreparing() { return this.preparing && !this.closing; }
+  preparingFor(members: readonly string[]) {
+    return this.isPreparing && this.members.length === members.length && this.members.every(id => members.includes(id));
+  }
   get active() { return !this.closing && (this.preparing || Date.now() < this.deadlineMs); }
 
   private armDeadline() {
@@ -213,12 +217,18 @@ export class LiveKitTranscription {
   }
 
   private finishing?: Promise<void>;
+  private drainStartedAt?: number;
+  private frozenAt?: number;
   finish(endedAt: number): Promise<void> {
     if (this.finishing) {
       if (endedAt >= this.deadlineMs) return this.finishing;
       this.deadlineMs = endedAt;
       this.schedulePurge();
-      return this.finishing.then(() => this.buffer.freeze(Math.max(0, endedAt - this.startedAt)));
+      this.finishing = this.finishing.then(() => {
+        this.buffer.freeze(Math.max(0, endedAt - this.startedAt));
+        this.frozenAt = Date.now();
+      });
+      return this.finishing;
     }
     this.closing = true;
     clearTimeout(this.deadline);
@@ -233,7 +243,11 @@ export class LiveKitTranscription {
         if (track.startMs + track.bytes / PCM_BYTES_PER_MS < duration - COVERAGE_TOLERANCE_MS) this.buffer.markGap('END_COVERAGE_GAP');
       }
     }
-    this.finishing = this.adapter.drain(Math.max(0, duration)).finally(() => this.disconnect());
+    this.drainStartedAt = Date.now();
+    this.finishing = this.adapter.drain(Math.max(0, duration)).then(() => {
+      // Measure the actual freeze, independently of RTC disposal, polling and scoring.
+      this.frozenAt = Date.now();
+    }).finally(() => this.disconnect());
     return this.finishing;
   }
 
@@ -247,7 +261,13 @@ export class LiveKitTranscription {
   }
 
   diagnostics() {
-    return {...this.buffer.diagnostics(), transport:this.adapter.diagnostics(), mutedSlots:[...this.mutedSlots].sort(),
+    const asrDrainMs = this.frozenAt === undefined || this.drainStartedAt === undefined
+      ? null : this.frozenAt - this.drainStartedAt;
+    const endToFreezeMs = this.frozenAt === undefined ? null : this.frozenAt - this.deadlineMs;
+    const withinSrsDrainLimit = endToFreezeMs === null ? null :
+      endToFreezeMs >= 0 && endToFreezeMs <= SRS_DRAIN_LIMIT_MS;
+    return {...this.buffer.diagnostics(), asrDrainMs, endToFreezeMs, withinSrsDrainLimit,
+      transport:this.adapter.diagnostics(), mutedSlots:[...this.mutedSlots].sort(),
       audio:this.members.map((member,index) => {
         const coverage = this.coverage.get(member);
         return {slot:index+1,startMs:coverage?.startMs ?? null,pcmMs:(coverage?.bytes ?? 0)/PCM_BYTES_PER_MS};
