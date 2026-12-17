@@ -3,6 +3,16 @@ import { TranscriptBuffer } from '../src/transcript-buffer.js';
 const s='00000000-0000-4000-8000-000000000001', a='00000000-0000-4000-8000-000000000002', b='00000000-0000-4000-8000-000000000003', id='00000000-0000-4000-8000-000000000004';
 const line={segmentId:id,revision:0,startMs:10,endMs:20,text:'hello',isFinal:false};
 describe('Member 4 canonical transcript',()=>{
+  it('reports zero-duration bridge suffixes without inventing timestamps',()=>{
+    const buffer=new TranscriptBuffer(s,[a,b],1000);
+    try {
+      buffer.bindTrack('TR_a',a)!({...line,text:'private suffix',isFinal:true,startMs:500,endMs:500});
+      buffer.freeze();
+      expect(buffer.evaluationInput()).toBeNull();
+      expect(buffer.diagnostics().reasons).toContain('ZERO_DURATION_SEGMENT');
+      expect(JSON.stringify(buffer.diagnostics())).not.toContain('private suffix');
+    } finally {buffer.purge();}
+  });
   it('attributes two tracks and rejects forged identity',()=>{const c=new TranscriptBuffer(s,[a,b],1000);try{const one=c.bindTrack('TR_one',a)!,two=c.bindTrack('TR_two',b)!;expect(one(line)?.participantId).toBe(a);expect(two({...line,segmentId:s})?.participantId).toBe(b);expect(two({...line,participantId:a})).toBeNull();expect(c.captureComplete).toBe(false);}finally{c.purge();}});
   it('revises provisional text, ignores replay and protects final',()=>{const c=new TranscriptBuffer(s,[a,b],1000);try{const add=c.bindTrack('TR_one',a)!;add(line);expect(add(line)).toBeNull();expect(add({...line,revision:1,text:'final',isFinal:true})?.isFinal).toBe(true);expect(add({...line,revision:2})).toBeNull();expect(c.snapshot(a)![0].text).toBe('final');}finally{c.purge();}});
   it('isolates snapshots and rejects nonmembers',()=>{const c=new TranscriptBuffer(s,[a,b],1000);try{c.bindTrack('TR_one',a)!(line);expect(c.snapshot(s)).toBeNull();c.snapshot(a)![0].text='forged';expect(c.snapshot(b)![0].text).toBe('hello');}finally{c.purge();}});

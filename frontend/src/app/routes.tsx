@@ -1,4 +1,5 @@
 import { EvaluationPage } from "../features/debate-room/EvaluationResult";
+import { SessionAudioLayout } from '../lib/SessionAudioLayout';
 import { LobbyPage } from "../pages/LobbyPage";
 import type { ReactNode } from "react";
 import type { RouteObject } from "react-router";
@@ -23,12 +24,14 @@ export const routes: RouteObject[] = [
       { index: true, element: guard(<HomePage />) },
       { path: "login", element: guard(<LoginPage />) },
       { path: "account", element: guard(<LoginPage />) },
-      { path: "lobby", element: guard(<LobbyPage />) },
+      { element: <SessionAudioLayout/>, children: [
+        { path: "lobby", element: guard(<LobbyPage />) },
+        { path: "room/:roomId", element: guard(<DebateRoomPage />) },
+      ] },
       { path: "lobby/preview", element: guard(<LobbyPreviewPage />) },
       { path: "dashboard", element: guard(<DashboardPage />) },
       { path: "history", element: guard(<HistoryPage />) },
       { path: "room/preview", element: guard(<DebateRoomPreviewPage />) },
-      { path: "room/:roomId", element: guard(<DebateRoomPage />) },
       { path: "sessions/:sessionId/result", element: guard(<EvaluationPage />) },
       { path: "results/:sessionId", element: guard(<ResultsPage />) },
       { path: "*", element: guard(<NotFoundPage />) },

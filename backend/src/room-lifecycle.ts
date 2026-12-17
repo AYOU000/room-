@@ -279,7 +279,15 @@ export class PrismaRoomLifecycleService implements RoomLifecycleService {
     });
   }
 
-  async startRoom(roomId: string, userId: string, consentVersion: string, now: Date): Promise<RoomSnapshot> {
+  async startRoom(roomId: string, userId: string, consentVersion: string, now: Date, prepared?: RoomSnapshot): Promise<RoomSnapshot> {
+    return this.transitionStart(roomId, userId, consentVersion, now, true, prepared);
+  }
+
+  async prepareStart(roomId: string, userId: string, consentVersion: string, now: Date): Promise<RoomSnapshot> {
+    return this.transitionStart(roomId, userId, consentVersion, now, false);
+  }
+
+  private async transitionStart(roomId: string, userId: string, consentVersion: string, now: Date, activate: boolean, prepared?: RoomSnapshot): Promise<RoomSnapshot> {
     return this.prisma.$transaction(async (tx) => {
       await this.lockRoom(tx, roomId);
       const room = await this.loadRoom(tx, roomId);
@@ -298,6 +306,13 @@ export class PrismaRoomLifecycleService implements RoomLifecycleService {
       if (session.participants.some((participant) => !participant.audioConnected || !participant.microphoneReady || !participant.audioObservedAt || now.getTime() - participant.audioObservedAt.getTime() > 5000)) {
         throw new AppError(409, "AUDIO_NOT_CONNECTED");
       }
+      // The capture and media grants belong to the two slots and settings approved before preparation.
+      if (prepared && (prepared.session.id !== session.id || prepared.room.durationSeconds !== room.durationSeconds ||
+          prepared.room.title !== room.title || prepared.room.description !== room.description ||
+          session.participants.some((p,i) => prepared.participants[i]?.participantId !== p.userId || prepared.participants[i]?.slot !== p.slot))) {
+        throw new AppError(409, "STATE_CONFLICT");
+      }
+      if (!activate) return toSnapshot(room, now);
       const endsAt = new Date(now.getTime() + session.durationSeconds * 1000);
       await tx.debateSession.update({
         where: { id: session.id },

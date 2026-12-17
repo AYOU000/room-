@@ -5,7 +5,7 @@ import { TranscriptionAdapter, type OpenRecognizer } from './transcription-adapt
 const PCM_BYTES_PER_MS = 32;
 const COVERAGE_TOLERANCE_MS = 1500;
 
-type Coverage = { startMs?: number; bytes: number };
+type Coverage = { startMs?: number; bytes: number; lastFrameAt?: number; recognizerReady?: boolean };
 type TimedFrame = { frame: ReadableStreamReadResult<AudioFrame>; receivedAt: number };
 
 /** Owns the RTC and ASR resources for one active session. */
@@ -14,23 +14,52 @@ export class LiveKitTranscription {
   private readonly adapter: TranscriptionAdapter;
   private readonly tracks = new Map<string, { owner: string; track: RemoteTrack; stop: () => void }>();
   private readonly coverage = new Map<string, Coverage>();
-  private readonly deadline: ReturnType<typeof setTimeout>;
+  private deadline?: ReturnType<typeof setTimeout>;
   private room?: Room;
   private expiry?: ReturnType<typeof setTimeout>;
   private closing = false;
   private deadlineMs: number;
+  private readonly mutedSlots = new Set<number>();
 
   constructor(id: string, private readonly members: readonly string[],
-    private readonly startedAt: number, private readonly endsAt: number,
-    private readonly open: OpenRecognizer, publish: (segment: Segment) => void, private readonly onExpiry: () => void) {
+    private startedAt: number, private endsAt: number,
+    private readonly open: OpenRecognizer, publish: (segment: Segment) => void, private readonly onExpiry: () => void,
+    private preparing = false) {
     this.deadlineMs = endsAt;
     this.buffer = new TranscriptBuffer(id, members, endsAt - startedAt);
     this.adapter = new TranscriptionAdapter(this.buffer, open, publish);
-    this.deadline = setTimeout(() => { void this.finish(endsAt); }, Math.max(0, endsAt - Date.now()));
+    if (!preparing) this.armDeadline();
+  }
+
+  get isPreparing() { return this.preparing && !this.closing; }
+  get active() { return !this.closing && (this.preparing || Date.now() < this.deadlineMs); }
+
+  private armDeadline() {
+    this.deadline = setTimeout(() => { void this.finish(this.endsAt); }, Math.max(0, this.endsAt - Date.now()));
     this.deadline.unref();
   }
 
-  get active() { return !this.closing && Date.now() < this.deadlineMs; }
+  /** No preparation PCM reaches ASR or the canonical buffer. Both real tracks
+   * and both recognizers must be ready before the authoritative clock starts. */
+  async waitUntilReady(timeoutMs = 10_000) {
+    const expires = Date.now() + timeoutMs;
+    while (this.isPreparing && this.buffer.captureComplete && Date.now() < expires) {
+      if (this.members.every(id => {
+        const c = this.coverage.get(id);
+        return c?.recognizerReady && c.lastFrameAt !== undefined && Date.now() - c.lastFrameAt <= 100;
+      })) return;
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    throw new Error('Capture startup barrier failed');
+  }
+
+  activate(startedAt: number, endsAt: number) {
+    if (!this.isPreparing || endsAt - startedAt !== this.buffer.durationMs) throw new Error('Invalid capture activation');
+    this.startedAt = startedAt;
+    this.endsAt = this.deadlineMs = endsAt;
+    this.preparing = false;
+    this.armDeadline();
+  }
 
   get degraded() {
     return !this.buffer.captureComplete || (Date.now() - this.startedAt > COVERAGE_TOLERANCE_MS &&
@@ -48,10 +77,10 @@ export class LiveKitTranscription {
         if (!this.active || publication.kind !== rtc.TrackKind.KIND_AUDIO ||
             publication.source !== rtc.TrackSource.SOURCE_MICROPHONE) return;
         if (!this.members.includes(identity)) {
-          this.buffer.markGap();
+          this.buffer.markGap('INVALID_TRACK');
           return;
         }
-        try { publication.setSubscribed(true); } catch { this.buffer.markGap(); }
+        try { publication.setSubscribed(true); } catch { this.buffer.markGap('RTC_SUBSCRIPTION_FAILED'); }
       };
       room.on(rtc.RoomEvent.TrackPublished, (publication, participant) => subscribe(publication, participant.identity));
       room.on(rtc.RoomEvent.TrackSubscribed, (track, publication, participant) => {
@@ -60,13 +89,14 @@ export class LiveKitTranscription {
             publication.source !== rtc.TrackSource.SOURCE_MICROPHONE ||
             !(track instanceof rtc.RemoteAudioTrack) || this.tracks.has(trackId)) return;
         if ([...this.tracks.values()].some(entry => entry.owner === participant.identity)) {
-          this.buffer.markGap();
-          try { publication.setSubscribed(false); } catch { this.buffer.markGap(); }
+          this.buffer.markGap('DUPLICATE_TRACK');
+          try { publication.setSubscribed(false); } catch { this.buffer.markGap('RTC_SUBSCRIPTION_FAILED'); }
           return;
         }
         let retry: ReturnType<typeof setTimeout> | undefined;
         let stopReader: (() => void) | undefined;
         const owner = participant.identity;
+        if (publication.muted) this.mutedSlots.add(this.members.indexOf(owner) + 1);
         const entry = { owner, track, stop() { clearTimeout(retry); stopReader?.(); } };
         this.tracks.set(trackId, entry);
         let retryMs = 1000;
@@ -74,30 +104,34 @@ export class LiveKitTranscription {
           if (!this.active || this.tracks.get(trackId) !== entry) return;
           try {
             const reader = new rtc.AudioStream(track, { sampleRate: 16000, numChannels: 1, frameSizeMs: 20 }).getReader();
-            stopReader = () => { void reader.cancel().catch(() => this.buffer.markGap()); };
+            stopReader = () => { void reader.cancel().catch(() => this.buffer.markGap('RTC_READ_FAILED')); };
             const first = reader.read().then(frame => ({ frame, receivedAt: Date.now() }), () => null);
             const coverage: Coverage = { bytes: 0 };
-            if (this.coverage.has(owner)) this.buffer.markGap();
+            if (this.coverage.has(owner)) this.buffer.markGap('TRACK_INTERRUPTED');
             this.coverage.set(owner, coverage);
-            const open: OpenRecognizer = (receive, signal, fail) => this.open(value => {
+            const open: OpenRecognizer = async (receive, signal, fail) => {
+              const recognizer = await this.open(value => {
               // Each fresh provider stream has a new PCM clock anchored to live RTC.
               const line = value as Recognition;
               const offset = coverage.startMs ?? 0;
               retryMs = 1000;
               receive({ ...line, startMs: offset + line.startMs, endMs: offset + line.endMs });
-            }, signal, fail);
+              }, signal, fail);
+              coverage.recognizerReady = true;
+              return recognizer;
+            };
             await this.adapter.consume({
               trackId, ownerIdentity: owner, source: 'microphone',
               frames: this.frames(reader, coverage, first), stopFrames: stopReader,
             }, open);
           } catch {
-            this.buffer.markGap();
+            this.buffer.markGap('RTC_READ_FAILED');
           } finally {
             stopReader?.();
             stopReader = undefined;
           }
           if (this.active && this.tracks.get(trackId) === entry) {
-            this.buffer.markGap();
+            this.buffer.markGap('TRACK_INTERRUPTED');
             retry = setTimeout(() => void capture(), retryMs);
             retry.unref();
             retryMs = Math.min(retryMs * 2, 8000);
@@ -118,12 +152,16 @@ export class LiveKitTranscription {
         }
       });
       room.on(rtc.RoomEvent.TrackSubscriptionFailed, (_sid, participant) => {
-        if (this.members.includes(participant.identity)) this.buffer.markGap();
+        if (this.members.includes(participant.identity)) this.buffer.markGap('RTC_SUBSCRIPTION_FAILED');
       });
-      room.on(rtc.RoomEvent.Reconnecting, () => this.buffer.markGap());
+      room.on(rtc.RoomEvent.TrackMuted, (publication, participant) => {
+        const index = this.members.indexOf(participant.identity);
+        if (index >= 0 && this.active && publication.source === rtc.TrackSource.SOURCE_MICROPHONE) this.mutedSlots.add(index + 1);
+      });
+      room.on(rtc.RoomEvent.Reconnecting, () => this.buffer.markGap('RTC_RECONNECT'));
       room.on(rtc.RoomEvent.Disconnected, () => {
         if (!this.closing) {
-          this.buffer.markGap();
+          this.buffer.markGap('RTC_DISCONNECTED');
           for (const [id, entry] of this.tracks) {
             this.adapter.cancel(id);
             entry.stop();
@@ -140,7 +178,7 @@ export class LiveKitTranscription {
         for (const publication of participant.trackPublications.values()) subscribe(publication, participant.identity);
       }
     } catch {
-      this.buffer.markGap();
+      this.buffer.markGap('RTC_CONNECTION_FAILED');
     }
   }
 
@@ -148,12 +186,14 @@ export class LiveKitTranscription {
     first: Promise<TimedFrame | null>) {
     let initial = true;
     while (!this.closing) {
-      const item = initial ? await first : { frame: await reader.read(), receivedAt: Date.now() };
+      const item = initial ? await first : await reader.read().then(frame => ({frame,receivedAt:Date.now()}), () => null);
       initial = false;
-      if (!item) throw new Error('RTC frame read failed');
+      if (!item) { this.buffer.markGap('RTC_READ_FAILED'); throw new Error('RTC frame read failed'); }
       const { value, done } = item.frame;
       const now = Date.now();
       if (done || this.closing) return;
+      coverage.lastFrameAt = item.receivedAt;
+      if (this.preparing || item.receivedAt <= this.startedAt) continue;
       if (now >= this.deadlineMs) {
         void this.finish(this.deadlineMs);
         return;
@@ -166,7 +206,7 @@ export class LiveKitTranscription {
       if (length <= 0) return;
       coverage.bytes += length;
       if (Math.abs(coverage.startMs + coverage.bytes / PCM_BYTES_PER_MS - relative) > COVERAGE_TOLERANCE_MS) {
-        this.buffer.markGap();
+        this.buffer.markGap('PCM_CLOCK_GAP');
       }
       yield new Uint8Array(pcm.buffer, pcm.byteOffset, length);
     }
@@ -187,9 +227,10 @@ export class LiveKitTranscription {
     const duration = this.deadlineMs - this.startedAt;
     for (const id of this.members) {
       const track = this.coverage.get(id);
-      if (track?.startMs === undefined || track.startMs > COVERAGE_TOLERANCE_MS ||
-          track.startMs + track.bytes / PCM_BYTES_PER_MS < duration - COVERAGE_TOLERANCE_MS) {
-        this.buffer.markGap();
+      if (track?.startMs === undefined) this.buffer.markGap('NO_AUDIO');
+      else {
+        if (track.startMs > COVERAGE_TOLERANCE_MS) this.buffer.markGap('START_COVERAGE_GAP');
+        if (track.startMs + track.bytes / PCM_BYTES_PER_MS < duration - COVERAGE_TOLERANCE_MS) this.buffer.markGap('END_COVERAGE_GAP');
       }
     }
     this.finishing = this.adapter.drain(Math.max(0, duration)).finally(() => this.disconnect());
@@ -205,6 +246,14 @@ export class LiveKitTranscription {
     this.expiry.unref();
   }
 
+  diagnostics() {
+    return {...this.buffer.diagnostics(), transport:this.adapter.diagnostics(), mutedSlots:[...this.mutedSlots].sort(),
+      audio:this.members.map((member,index) => {
+        const coverage = this.coverage.get(member);
+        return {slot:index+1,startMs:coverage?.startMs ?? null,pcmMs:(coverage?.bytes ?? 0)/PCM_BYTES_PER_MS};
+      })};
+  }
+
   dispose() {
     this.closing = true;
     clearTimeout(this.deadline);
@@ -218,6 +267,6 @@ export class LiveKitTranscription {
     this.tracks.clear();
     const room = this.room;
     this.room = undefined;
-    void room?.disconnect().catch(() => this.buffer.markGap());
+    void room?.disconnect().catch(() => this.buffer.markGap('RTC_DISCONNECTED'));
   }
 }

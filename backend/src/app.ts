@@ -6,7 +6,7 @@ import { AccessToken, TrackSource } from "livekit-server-sdk";
 import { loadSecurityConfig, type SecurityConfig } from "./security-config.js";
 import { AppError, errorHandler, notFound } from "./security-errors.js";
 import { requestContext, securityHeaders, requireJson, validateOrigin } from "./security-http.js";
-import { createRateLimiter } from "./security-rate-limit.js";
+import { createRateLimiter, isPollingRead, limitAuthenticatedReads } from "./security-rate-limit.js";
 import { mediaTokenRequestSchema, uuidSchema, validateBody } from "./security-validation.js";
 import { PrismaClient } from "@prisma/client";
 import { createRoomRouter } from "./room-routes.js";
@@ -60,6 +60,10 @@ export function createApp(options: {
   // SRS SEC-06: 60 *attempts* per IP per 15 min guards credentials. Normal signed-in traffic (lobby and room
   // polling, preflight, tokens) needs its own, larger budget or two users are locked out within minutes.
   app.use(createRateLimiter({ limit: config.apiLimit, windowMs: 15 * 60_000 }));
+  const readIpLimit = createRateLimiter({ limit: 120, windowMs: 60_000 });
+  const readUserLimit = createRateLimiter({ limit: 60, windowMs: 60_000,
+    key: (_req, res) => res.locals.authenticatedUserId });
+  app.use((req, res, next) => isPollingRead(req) ? readIpLimit(req, res, next) : next());
   app.use(["/api/auth/login", "/api/auth/register", "/api/rooms/token"],
     createRateLimiter({ limit: config.ipLimit, windowMs: 15 * 60_000 }));
   app.use(requireJson);
@@ -113,16 +117,17 @@ export function createApp(options: {
     res.json({ ...media, token: await token.toJwt(), serverUrl: config.livekitPublicUrl });
   });
 
-  let authenticateUser = options.authenticateUser;
+  const consentVersion = options.consentVersion ?? process.env.CONSENT_VERSION ?? 'privacy-v1';
+  let authenticateUser = options.authenticateUser && limitAuthenticatedReads(options.authenticateUser, readUserLimit);
   if (!options.roomService && !authenticateUser) {
     const auth = sessionAuth(process.env, localAuthService);
-    const runtime = sessionRuntime(defaultPrisma, roomService as PrismaRoomLifecycleService, config);
-    runtime.routes(app, auth.middleware);
+    const runtime = sessionRuntime(defaultPrisma, roomService as PrismaRoomLifecycleService, config, consentVersion);
+    authenticateUser = limitAuthenticatedReads(auth.middleware, readUserLimit);
+    runtime.routes(app, authenticateUser);
     app.locals.sessionRuntime = runtime;
     app.locals.verifySession = auth.verify;
-    authenticateUser = auth.middleware;
   } else if (localAuthService && !authenticateUser) {
-    authenticateUser = sessionAuth(process.env, localAuthService).middleware;
+    authenticateUser = limitAuthenticatedReads(sessionAuth(process.env, localAuthService).middleware, readUserLimit);
   }
 
   if (localAuthService && authenticateUser) {
@@ -144,9 +149,10 @@ export function createApp(options: {
   app.use(createRoomRouter({
     service: roomService,
     authenticate: authenticateUser,
-    consentVersion: options.consentVersion ?? process.env.CONSENT_VERSION,
+    consentVersion,
     now: options.now,
     onSessionState: app.locals.sessionRuntime?.onSessionState,
+    startRoom: app.locals.sessionRuntime?.startRoom,
   }));
   app.use(notFound);
   app.use(errorHandler);

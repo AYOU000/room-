@@ -72,7 +72,8 @@ try:
                 sql(f"""INSERT INTO participant_results VALUES ('{evaluation}','{user}',1,2,3,4,10,'State the main claim more clearly.');""")
         run('npm','run','db:deploy',env=env)
         run('npm','run','db:deploy',env=env)
-        assert sql('SELECT count(*) FROM "_prisma_migrations" WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL') == '11'
+        applied = sql('SELECT migration_name FROM "_prisma_migrations" WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL ORDER BY migration_name')
+        assert applied.splitlines() == sorted(path.parent.name for path in migrations.glob('*/migration.sql'))
         if lineage == 'history':
             assert contents() == before
             assert sql('SELECT guarded FROM evaluations') == 'f'

@@ -1,6 +1,7 @@
 import { checkedClaim } from './claim-evidence.js';
 import { z } from 'zod';
 import type { Segment } from './transcript-buffer.js';
+import { hasSpeechText } from './transcript-quality.js';
 
 export const rubricVersion = 'v0.1';
 export const maxInputBytes = 96 * 1024;
@@ -44,8 +45,10 @@ export function prepareInput(topic: string, segments: Segment[], members: Member
   for (const segment of segments) {
     const index = members.indexOf(segment.participantId);
     if (index < 0 || !segment.isFinal || segment.attributionStatus !== 'verified') return null;
+    if (!hasSpeechText(segment.text)) continue;
     speech.push({ speaker: index === 0 ? 'speaker1' : 'speaker2', text: segment.text });
   }
+  if (!speech.length) return null;
   const data = JSON.stringify({ topic, speech });
   return Buffer.byteLength(data) <= maxInputBytes ? data : null;
 }

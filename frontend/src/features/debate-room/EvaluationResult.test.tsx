@@ -14,6 +14,21 @@ function server(read: (init: RequestInit) => Promise<Response>) {
 }
 beforeEach(() => setAuthSession({userId:'alice',accessToken:'fixture-alice'}));
 afterEach(() => act(() => setAuthSession(null)));
+it('loads the result through an expired access token using the refresh cookie flow', async () => {
+ document.cookie = 'room_csrf_token=fixture-csrf; path=/';
+ vi.stubGlobal('fetch',vi.fn(async (url: string, init: RequestInit) => {
+  if (url.endsWith('/auth/refresh')) return Response.json({accessToken:'renewed',user:{id:'alice',displayName:'Alice',email:'alice@example.test'}});
+  if (url.endsWith('/result')) return (init.headers as Record<string,string>).Authorization === 'Bearer renewed' ?
+   Response.json(result('completed')) : Response.json({error:{code:'UNAUTHENTICATED'}},{status:401});
+  return Response.json({status:'ok'});
+ }));
+ try {
+  renderRoute(path);
+  expect(await screen.findByText('Tied totals')).toBeInTheDocument();
+  expect(screen.queryByText('Sign in again to continue.')).toBeNull();
+  expect(vi.mocked(fetch).mock.calls.filter(([url])=>String(url).endsWith('/auth/refresh'))).toHaveLength(1);
+ } finally { document.cookie = 'room_csrf_token=; max-age=0; path=/'; }
+});
 it.each(['pending','processing','failed','unavailable'])('renders %s without scores',async status => {
   server(async () => Response.json(result(status)));
   renderRoute(path);

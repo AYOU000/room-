@@ -1,0 +1,7 @@
+# Apply with the existing Compose files. Model, arguments, networks, read-only
+# filesystem and restart policy are inherited without dependency installation.
+services:
+  transcription:
+    entrypoint: ['python', '/opt/room/room_asr_guard.py']
+    volumes:
+      - ./infra/room_asr_guard.py:/opt/room/room_asr_guard.py:ro

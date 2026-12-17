@@ -1,4 +1,5 @@
 import { uuidSchema } from './security-validation.js';
+import type { CaptureGap } from './capture-diagnostics.js';
 
 export type Segment = {
   sessionId: string; segmentId: string; revision: number;
@@ -26,6 +27,7 @@ export class TranscriptBuffer {
   private readonly participants: Set<string>;
   private used = 0;
   private degraded = false;
+  private readonly gaps = new Set<CaptureGap>();
   private closed = false;
   private frozen = false;
   private readonly timer: ReturnType<typeof setTimeout>;
@@ -40,24 +42,24 @@ export class TranscriptBuffer {
     this.timer.unref();
   }
   get captureComplete() { return !this.degraded && !this.closed; }
-  markGap() { this.degraded = true; }
+  markGap(reason: CaptureGap = 'UNSPECIFIED_CAPTURE_GAP') { this.degraded = true; this.gaps.add(reason); }
   /** Call only with identity from authenticated LiveKit publication metadata. */
   bindTrack(trackId: string, owner: string): ((input: unknown) => Segment | null) | null {
-    if (this.closed || this.frozen || !this.participants.has(owner) || !/^[A-Za-z0-9_-]{1,128}$/.test(trackId)) { this.markGap(); return null; }
-    if (this.owners.has(trackId) || this.owners.size >= 32) { this.markGap(); return null; }
+    if (this.closed || this.frozen || !this.participants.has(owner) || !/^[A-Za-z0-9_-]{1,128}$/.test(trackId)) { this.markGap('INVALID_TRACK'); return null; }
+    if (this.owners.has(trackId) || this.owners.size >= 32) { this.markGap('DUPLICATE_TRACK'); return null; }
     const binding = Symbol(trackId);
     this.owners.set(trackId, binding);
     return (input: unknown) => {
       if (this.closed || this.frozen || this.owners.get(trackId) !== binding) return null;
-      if (!valid(input, this.durationMs)) { this.markGap(); return null; }
+      if (!valid(input, this.durationMs)) { this.markGap('INVALID_SEGMENT'); return null; }
       const old = this.segments.get(input.segmentId);
-      if (old && this.segmentBindings.get(input.segmentId) !== binding) { this.markGap(); return null; }
+      if (old && this.segmentBindings.get(input.segmentId) !== binding) { this.markGap('CONFLICTING_SEGMENT'); return null; }
       if (old && input.revision >= old.revision && (input.revision === old.revision || (old.isFinal && input.isFinal)) &&
-          (old.text !== input.text || old.startMs !== input.startMs || old.endMs !== input.endMs || old.isFinal !== input.isFinal)) this.markGap();
+          (old.text !== input.text || old.startMs !== input.startMs || old.endMs !== input.endMs || old.isFinal !== input.isFinal)) this.markGap('CONFLICTING_SEGMENT');
       if (old && (old.isFinal || input.revision <= old.revision)) return null;
-      if (old && input.startMs !== old.startMs) { this.markGap(); return null; }
+      if (old && input.startMs !== old.startMs) { this.markGap('CONFLICTING_SEGMENT'); return null; }
       const next = this.used - (old ? bytes(old.text) : 0) + bytes(input.text);
-      if (next > this.maxBytes || (!old && this.segments.size >= this.maxSegments)) { this.markGap(); return null; }
+      if (next > this.maxBytes || (!old && this.segments.size >= this.maxSegments)) { this.markGap('BUFFER_LIMIT'); return null; }
       const segment: Segment = { ...input, sessionId: this.sessionId, participantId: owner, attributionStatus: 'verified' };
       this.segments.set(segment.segmentId, segment);
       this.segmentBindings.set(segment.segmentId, binding);
@@ -66,13 +68,13 @@ export class TranscriptBuffer {
     };
   }
   unbindTrack(trackId: string, expectedEnd = false) {
-    if (this.owners.delete(trackId) && !expectedEnd) this.markGap();
+    if (this.owners.delete(trackId) && !expectedEnd) this.markGap('TRACK_INTERRUPTED');
   }
   freeze(endMs = this.durationMs) {
     this.frozen = true;
     for (const [id, segment] of this.segments) {
       if (segment.endMs <= endMs) continue;
-      this.markGap();
+      this.markGap('SEGMENT_AFTER_END');
       this.used -= bytes(segment.text);
       this.segments.delete(id);
       this.segmentBindings.delete(id);
@@ -89,19 +91,29 @@ export class TranscriptBuffer {
   }
   /** Server-only handoff. Incomplete capture and insufficient speech cannot be scored. */
   evaluationInput(): Segment[] | null {
-    if (!this.frozen || !this.captureComplete) return null;
+    return this.diagnostics().eligible ? this.copy() : null;
+  }
+  diagnostics() {
+    const reasons: string[] = [...this.gaps].sort();
+    if (this.closed) reasons.push('CAPTURE_PURGED');
+    if (!this.frozen) reasons.push('CAPTURE_NOT_FROZEN');
     const final = this.copy();
-    if (final.some(segment => !segment.isFinal || segment.startMs >= segment.endMs)) return null;
+    if (final.some(segment => !segment.isFinal)) reasons.push('NONFINAL_SEGMENT');
+    if (final.some(segment => segment.startMs >= segment.endMs)) reasons.push('ZERO_DURATION_SEGMENT');
     const counts = new Map<string, number>();
     const lastEnd = new Map<string, number>();
     const words = new Intl.Segmenter(undefined, { granularity: 'word' });
     for (const segment of final) {
-      if (segment.startMs < (lastEnd.get(segment.participantId) ?? 0)) return null;
+      if (segment.startMs < (lastEnd.get(segment.participantId) ?? 0) && !reasons.includes('OVERLAPPING_SEGMENTS')) reasons.push('OVERLAPPING_SEGMENTS');
       lastEnd.set(segment.participantId, segment.endMs);
-      const count = [...words.segment(segment.text)].filter(word => word.isWordLike).length;
+      const count = segment.isFinal ? [...words.segment(segment.text)].filter(word => word.isWordLike).length : 0;
       counts.set(segment.participantId, (counts.get(segment.participantId) ?? 0) + count);
     }
-    return [...this.participants].every(id => (counts.get(id) ?? 0) >= 50) ? final : null;
+    const speakers = [...this.participants].map((id,index) => ({slot:index+1,finalWords:counts.get(id) ?? 0,
+      finalSegments:final.filter(segment=>segment.participantId===id && segment.isFinal).length}));
+    if (speakers.some(speaker=>speaker.finalWords<50)) reasons.push('MINIMUM_WORDS_NOT_MET');
+    return {captureComplete:this.captureComplete,frozen:this.frozen,eligible:reasons.length===0,
+      segmentCount:final.length,reasons,speakers};
   }
   private copy() { return [...this.segments.values()].map(s => ({ ...s })).sort((a,b) => a.startMs-b.startMs || a.segmentId.localeCompare(b.segmentId)); }
   purge() { clearTimeout(this.timer); this.closed = true; this.segments.clear(); this.owners.clear(); this.segmentBindings.clear(); this.used = 0; }
