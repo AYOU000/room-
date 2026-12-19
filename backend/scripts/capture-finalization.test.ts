@@ -214,3 +214,114 @@ describe('capture startup barrier acceptance', () => {
     await rejected;
   });
 });
+
+describe('manual end while the database transition is pending', () => {
+  async function finishDuringSpeech(lagMs: number, invalidFinal = false) {
+    const start = Date.now();
+    const sent: number[] = [];
+    capture = new LiveKitTranscription(s, [a, b], start, start + 8000, async receive => {
+      const index = sent.push(0) - 1;
+      return {
+        async write(pcm) { sent[index] += pcm.byteLength; },
+        async close() {
+          receive({ segmentId: randomUUID(), revision: 0, startMs: 0,
+            endMs: sent[index] / 32 + (invalidFinal ? 1 : 0), text: 'word '.repeat(50), isFinal: true });
+        }
+      };
+    }, () => {}, () => {});
+    await capture.connect('fixture', async () => 'fixture');
+    for (const owner of [a, b]) {
+      rtc.room.emit('TrackSubscribed', new rtc.Track(owner), { sid: 'TR_' + owner, source: 1 }, { identity: owner });
+    }
+    clock = setInterval(() => {
+      for (const owner of [a, b]) rtc.feeds.get(owner)?.enqueue({ data: new Int16Array(320) });
+    }, 20);
+    await vi.advanceTimersByTimeAsync(4000);
+    clearInterval(clock);
+    const end = start + 4000 - lagMs;
+    const result = await finalizeCapture(capture, end, 'fixture', [a, b]);
+    return { sent, result };
+  }
+
+  it.each([0, 31, 33, 42, 80])('sends exactly the authorized PCM through a %i ms late notification', async lag => {
+    const { sent, result } = await finishDuringSpeech(lag);
+    expect(sent).toEqual([(4000 - lag) * 32, (4000 - lag) * 32]);
+    expect(result.diagnostics).toMatchObject({ eligible: true, reasons: [], endToFreezeMs: lag });
+    expect(result.input).not.toBeNull();
+  });
+
+  it('still rejects an ASR final one millisecond beyond the cutoff', async () => {
+    const { result } = await finishDuringSpeech(33, true);
+    expect(result.diagnostics.reasons).toContain('SEGMENT_AFTER_END');
+    expect(result.input).toBeNull();
+  });
+
+  it('cannot retract PCM already submitted before an unusually late end notification', async () => {
+    const { result } = await finishDuringSpeech(180);
+    expect(result.diagnostics.reasons).toContain('SEGMENT_AFTER_END');
+    expect(result.input).toBeNull();
+  });
+});
+
+// Timing markers in the RTC fixture stand for whole or partial words.
+// Simulate a pause without PCM, then a new marker strictly after the authorized end.
+describe('manual cutoff after a gap in the microphone clock', () => {
+  async function withPause(lag: number, missing: number, marker: boolean, tighten = false) {
+    const started = Date.now();
+    const end = started + 4000;
+    let slot = 0;
+    capture = new LiveKitTranscription(s, [a,b], started, started+8000, async receive => {
+      const i = slot++;
+      let samples = 0, marked = 0;
+      return {
+        async write(bytes) {
+          const pcm = new Int16Array(bytes.buffer, bytes.byteOffset, bytes.length / 2);
+          samples += pcm.length;
+          for (const v of pcm) if (v === 30001) marked++;
+        },
+        async close() {
+          receive({segmentId:randomUUID(),revision:0,startMs:0,endMs:2000,
+            text:'word '.repeat(i || !marker ? 50 : 49),isFinal:true});
+          if (!i && marked && marker) {
+            receive({segmentId:randomUUID(),revision:0,startMs:(samples-marked)/16,
+              endMs:samples/16,text:'endmarker',isFinal:true});
+          }
+        }
+      };
+    }, () => {}, () => {});
+    await capture.connect('fixture',async () => 'fixture');
+    for (const owner of [a,b]) {
+      rtc.room.emit('TrackSubscribed',new rtc.Track(owner),{sid:'TR_'+owner,source:1},{identity:owner});
+    }
+    clock = setInterval(() => {
+      const ms = Date.now()-started;
+      if (ms === 1020) rtc.room.emit('TrackMuted',{source:1},{identity:a});
+      if (ms === 1620) rtc.room.emit('TrackUnmuted',{source:1},{identity:a});
+      for (const owner of [a,b]) {
+        if (owner===a && ms>1000 && ms<=1000+missing) continue;
+        const data = new Int16Array(320).fill(marker && ms>4000 ? 30001 : 1);
+        rtc.feeds.get(owner)?.enqueue({data});
+      }
+    },20);
+    await vi.advanceTimersByTimeAsync(4000+lag);
+    clearInterval(clock);
+    if (tighten) await capture.finish(end+lag);
+    return finalizeCapture(capture,end,'fixture',[a,b]);
+  }
+
+  it.each([60,180,500])('blocks a post-end marker shifted earlier by a 600 ms gap with %i ms late notice', async lag => {
+    const r = await withPause(lag,600,true);
+    expect(r.diagnostics.reasons).toContain('PCM_CLOCK_GAP');
+    expect(r.input).toBeNull();
+  });
+  it('checks the earlier authoritative end even after a previous drain',async () => {
+    const r = await withPause(60,600,true,true);
+    expect(r.diagnostics.reasons).toContain('PCM_CLOCK_GAP');
+    expect(r.input).toBeNull();
+  });
+  it.each([0,600])('retains safely earlier speech with %i ms of omitted PCM',async missing => {
+    const r = await withPause(60,missing,false);
+    expect(r.diagnostics.reasons).toEqual([]);
+    expect(r.input).not.toBeNull();
+  });
+});
