@@ -5,3 +5,4 @@ coverage
 .env.*
 *.log
 tests
+scripts/recovery-native.postgres.spec.ts

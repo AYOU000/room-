@@ -1,0 +1,7 @@
+# Apply with --profile transcription and the offline debug overlay.
+services:
+  backend:
+    depends_on:
+      transcription: {condition: service_healthy}
+    environment:
+      WHISPERLIVEKIT_URL: ws://transcription:8000

@@ -14,6 +14,10 @@ export type CaptureGap =
   | 'ASR_SUMMARY_TIMEOUT' | 'ASR_CLOSE_TIMEOUT'
   | 'ASR_DECODER_NO_PROGRESS' | 'ASR_INFERENCE_FAILED';
 
+// SRS lifecycle budget. Report overruns separately from transport failures:
+// a valid final can arrive after five seconds on a CPU-only recognizer.
+export const SRS_DRAIN_LIMIT_MS = 5_000;
+
 // CPU ASR can finish after audio capture stops. This bounds processing time,
 // not the accepted audio interval; a complete summary and clean close remain required.
 export const ASR_DRAIN_TIMEOUT_MS = 30_000;

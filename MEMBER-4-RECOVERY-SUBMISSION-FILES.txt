@@ -1,0 +1,13 @@
+MEMBER-4-DEMO-ACCEPTANCE.md
+MEMBER-4-FINAL-READINESS.md
+MEMBER-4-RECOVERY-SUBMISSION-FILES.txt
+backend/.dockerignore
+backend/scripts/capture-finalization.test.ts
+backend/scripts/media-permissions.test.ts
+backend/scripts/session-recovery.test.ts
+backend/src/capture-diagnostics.ts
+backend/src/livekit-transcription.ts
+backend/src/session-runtime.ts
+frontend/.dockerignore
+infra/compose.recovery-images.yml
+infra/compose.recovery-transcription.yml
