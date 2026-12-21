@@ -1,0 +1,14 @@
+# Local offline review only. Build both tags from this checkout before use.
+services:
+  backend:
+    image: room-member4-reviewed-backend:20261217
+    pull_policy: never
+    environment:
+      ALLOWED_ORIGINS: http://localhost:8080
+      LIVEKIT_PUBLIC_URL: ws://localhost:7880
+  migrate:
+    image: room-member4-reviewed-backend:20261217
+    pull_policy: never
+  frontend:
+    image: room-member4-reviewed-frontend:20261217
+    pull_policy: never

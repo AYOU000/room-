@@ -59,6 +59,19 @@ export function sessionRuntime(db: PrismaClient, service: PrismaRoomLifecycleSer
       await media.removeParticipant(name, peer.identity).catch(ignoreNotFound);
     }
   }
+  // Failed starts leave the room WAITING. A failed revocation must not leave the
+  // connected peer publishing. The poll loop also checks rights on rejoin.
+  async function revokeWaitingGrant(id: string, identity: string) {
+    const name = roomName(id);
+    try {
+      await media.updateParticipant(name, identity, {
+        permission: {canPublish:false, canSubscribe:false, canPublishData:false},
+      });
+    } catch {
+      await media.removeParticipant(name, identity).catch(ignoreNotFound);
+    }
+  }
+
   async function closeMedia(id: string) {
     await closeHumans(id);
     await media.deleteRoom(roomName(id)).catch(ignoreNotFound);
@@ -99,6 +112,11 @@ export function sessionRuntime(db: PrismaClient, service: PrismaRoomLifecycleSer
     try { return await applyWebhook(event); }
     catch (error) { await db.mediaWebhookEvent.deleteMany({ where: { id: event.id } }).catch(() => {}); throw error; } // let LiveKit retry
   }
+  function preparingForMembers(session: Prisma.DebateSessionGetPayload<{include:{participants:true}}>) {
+    return session.state === 'WAITING' && session.participants.length === 2 &&
+      session.participants.every(p => p.isReady && p.consentAt && p.consentVersion === consentVersion) &&
+      captures.get(session.id)?.preparingFor(session.participants.map(p => p.userId));
+  }
   async function applyWebhook(event: WebhookEvent): Promise<'processed' | 'ignored'> {
     const match = /^room_([0-9a-f-]{36})$/.exec(event.room?.name ?? '');
     const identity = event.participant?.identity;
@@ -122,7 +140,7 @@ export function sessionRuntime(db: PrismaClient, service: PrismaRoomLifecycleSer
     }
     if (event.event === 'track_published') {
       const microphone = event.track?.source === TrackSource.MICROPHONE && event.track?.type === TrackType.AUDIO;
-      if (!microphone || session.state !== 'ACTIVE') await media.removeParticipant(name, identity).catch(ignoreNotFound);
+      if (!microphone || (!publishable(session) && !preparingForMembers(session))) await media.removeParticipant(name, identity).catch(ignoreNotFound);
       return 'processed';
     }
     return 'ignored';
@@ -149,7 +167,8 @@ export function sessionRuntime(db: PrismaClient, service: PrismaRoomLifecycleSer
       if (session.state !== 'WAITING' && !publishable(session)) throw new AppError(409, 'STATE_CONFLICT');
       if (!participant.isReady || !participant.consentAt || participant.consentVersion !== consentVersion) throw new AppError(403, 'FORBIDDEN');
       const token = new AccessToken(config.livekitApiKey, config.livekitApiSecret, { identity: user, ttl: '5m' });
-      const canPublish = session.state === 'ACTIVE' || !!captures.get(id)?.isPreparing;
+      // A signed token can outlive preparation. Grant the waiting pair publication on their live connections only.
+      const canPublish = session.state === 'ACTIVE';
       token.addGrant({ roomJoin: true, room: roomName(id), canPublish, canPublishSources: [TrackSource.MICROPHONE], canSubscribe: session.state === 'ACTIVE', canPublishData: false, canUpdateOwnMetadata: false, roomAdmin: false, roomRecord: false });
       await tx.debateSession.update({ where: { id }, data: { mediaGrantExpiresAt: new Date(Date.now() + 300000), mediaClosed: false } });
       return { sessionId: id, participantId: user, roomName: roomName(id), grantMode: canPublish ? 'active' : 'preflight', token: await token.toJwt(), serverUrl: config.livekitPublicUrl };
@@ -219,9 +238,7 @@ export function sessionRuntime(db: PrismaClient, service: PrismaRoomLifecycleSer
       if (!initial) throw new AppError(404, 'NOT_FOUND');
       await tx.$queryRaw`SELECT id FROM rooms WHERE id = ${initial.roomId}::uuid FOR UPDATE`;
       const session = await tx.debateSession.findUniqueOrThrow({ where: { id }, include: {participants:true} });
-      const preparing = session.state === 'WAITING' && captures.get(id)?.isPreparing &&
-        session.participants.length === 2 && session.participants.every(p => p.isReady && p.consentAt && p.consentVersion === consentVersion);
-      if (!publishable(session) && !preparing) throw new AppError(409, 'STATE_CONFLICT');
+      if (!publishable(session) && !preparingForMembers(session)) throw new AppError(409, 'STATE_CONFLICT');
       const token = new AccessToken(config.livekitApiKey, config.livekitApiSecret, { identity: `asr_${id}`, ttl: '5m' });
       token.addGrant({ roomJoin: true, room: roomName(id), canPublish: false, canSubscribe: true, canPublishData: false, canUpdateOwnMetadata: false, roomAdmin: false, roomRecord: false, hidden: true });
       await tx.debateSession.update({ where: { id }, data: { mediaGrantExpiresAt: new Date(Date.now() + 300000), mediaClosed: false } });
@@ -350,8 +367,7 @@ export function sessionRuntime(db: PrismaClient, service: PrismaRoomLifecycleSer
       } catch {
         capture?.dispose();
         if (captures.get(id) === capture) captures.delete(id);
-        await Promise.allSettled(members.map(identity => media.updateParticipant(roomName(id), identity,
-          {permission:{canPublish:false,canSubscribe:false,canPublishData:false}})));
+        await Promise.allSettled(members.map(identity => revokeWaitingGrant(id, identity)));
         await service.endSession(id, 'SERVICE_FAILURE', new Date());
         console.info(JSON.stringify({event:'capture.start_failed',reason:'CAPTURE_START_BARRIER_FAILED'}));
         throw new AppError(409, 'AUDIO_NOT_CONNECTED');
@@ -419,6 +435,16 @@ export function sessionRuntime(db: PrismaClient, service: PrismaRoomLifecycleSer
             for (const peer of connected) {
               if (!membership.some(p => p.userId === peer.identity) && !((current.state === 'ACTIVE' || captures.get(session.id)?.isPreparing) && peer.identity === `asr_${session.id}`)) {
                 await media.removeParticipant(roomName(session.id), peer.identity);
+                continue;
+              }
+              const permission = peer.permission;
+              if (current.state === 'WAITING' && !starting.has(session.id) &&
+                  (permission?.canPublish || permission?.canSubscribe || permission?.canPublishData)) {
+                // A start can commit during listParticipants. Recheck before touching a live grant.
+                const latest = await db.debateSession.findUniqueOrThrow({where:{id:session.id}, select:{state:true}});
+                if (latest.state === 'WAITING' && !starting.has(session.id)) {
+                  await revokeWaitingGrant(session.id, peer.identity);
+                }
               }
             }
             for (const participant of membership) {

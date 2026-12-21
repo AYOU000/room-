@@ -148,7 +148,14 @@ export class EvaluationWorker {
             }) : c);
             evidence = {mode:'live', claims};
           }
-        } catch { /* Keep only the locally verified claims on tool failure. */ }
+        } catch (error) {
+          // A retrieved page without a matching passage is inconclusive, not an outage.
+          if (!(error instanceof Error && error.message === 'SOURCE_PASSAGE_NOT_FOUND')) {
+            evidence = { ...evidence, claims: evidence.claims.map(c => c.claimParaphrase === exampleClaim
+              ? { ...c, explanation: 'Live verification was unavailable. ' + c.explanation }
+              : c) };
+          }
+        }
       }
       job.controller.signal.throwIfAborted();
       reason = 'STORAGE_ERROR';
