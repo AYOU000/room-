@@ -7,6 +7,7 @@ re-decoding a growing buffer. Never logs or stores audio or text.
 import asyncio
 import json
 import os
+from queue import SimpleQueue
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -23,12 +24,18 @@ IDLE_FLUSH_S = 1.0      # muted microphones stop sending audio; finish the phras
 MODELS = Path(os.environ.get('MODEL_DIR', '/models'))
 THREADS = int(os.environ.get('ASR_THREADS', '4'))
 
-recognizer = sherpa_onnx.OfflineRecognizer.from_transducer(
-    encoder=str(MODELS / 'encoder.int8.onnx'), decoder=str(MODELS / 'decoder.int8.onnx'),
-    joiner=str(MODELS / 'joiner.int8.onnx'), tokens=str(MODELS / 'tokens.txt'),
-    num_threads=THREADS, model_type='nemo_transducer')
-# One decode at a time: phrases from the two speakers queue instead of fighting for cores.
-decoder = ThreadPoolExecutor(1)
+WORKERS = int(os.environ.get('ASR_WORKERS', '1'))
+if WORKERS not in (1, 2):
+    raise ValueError('ASR_WORKERS must be 1 or 2')
+
+# Each decode exclusively borrows one model. Two workers need room for two models.
+pool = SimpleQueue()
+for _ in range(WORKERS):
+    pool.put(sherpa_onnx.OfflineRecognizer.from_transducer(
+        encoder=str(MODELS / 'encoder.int8.onnx'), decoder=str(MODELS / 'decoder.int8.onnx'),
+        joiner=str(MODELS / 'joiner.int8.onnx'), tokens=str(MODELS / 'tokens.txt'),
+        num_threads=THREADS, model_type='nemo_transducer'))
+decoder = ThreadPoolExecutor(WORKERS)
 
 
 def new_vad():
@@ -42,10 +49,14 @@ def new_vad():
 
 
 def decode(samples):
-    stream = recognizer.create_stream()
-    stream.accept_waveform(RATE, samples)
-    recognizer.decode_stream(stream)
-    return stream.result.text.strip()
+    recognizer = pool.get_nowait()
+    try:
+        stream = recognizer.create_stream()
+        stream.accept_waveform(RATE, samples)
+        recognizer.decode_stream(stream)
+        return stream.result.text.strip()
+    finally:
+        pool.put(recognizer)
 
 
 async def listen(ws):
@@ -130,7 +141,8 @@ def health(connection, request):
 
 
 async def main():
-    decode(np.zeros(RATE, np.float32))  # warm up before accepting speech
+    for _ in range(WORKERS):
+        decode(np.zeros(RATE, np.float32))  # Warm up each model before receiving audio.
     async with serve(listen, os.environ.get('HOST', '0.0.0.0'), 8000, process_request=health, max_size=262144) as server:
         await server.serve_forever()
 
