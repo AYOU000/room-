@@ -30,7 +30,7 @@ const evaluationText: Record<string, string> = {
 export function DebateRoomPage() {
   const auth = useAuthSession();
   const { roomId = "" } = useParams();
-  if (!auth) return <p role="status" className="pt-10">Sign in to join this debate.</p>;
+  if (!auth) return <div className="space-y-5 py-10"><h1 className="page-title">Debate room</h1><p role="status" className="room-notice">Sign in to join this debate.</p></div>;
   return <LiveRoom key={auth.userId + roomId} auth={auth} roomId={roomId} />;
 }
 
@@ -89,14 +89,14 @@ function LiveRoom({ auth, roomId }: { auth: AuthSession; roomId: string }) {
 
   const remainingMs = useServerCountdown(room?.session.endsAt, room?.session.serverTime);
 
-  if (!room) return <p role="status" className="pt-10">{error || "Loading debate…"}</p>;
+  if (!room) return <p role="status" className="room-notice mt-10">{error || "Loading debate…"}</p>;
   const topic = room.room.title;
   if (state === "cancelled") return <RoomMessage title="This debate was cancelled." />;
   if (state === "waiting") return <RoomMessage title="The debate hasn't started yet." link={`/lobby?room=${room.room.id}`} linkText="Back to the lobby" />;
   if (state === "finishing" || state === "ended") {
     return (
       <div className="grid gap-4 pt-8">
-        <DebateEnded reason={room.session.endReason ?? "user_end"} topic={topic} sessionId={room.session.id} />
+        <DebateEnded preview={false} reason={room.session.endReason ?? "user_end"} topic={topic} sessionId={room.session.id} />
         <p role="status" className="text-center text-sm text-muted">{state === "finishing" ? "Closing the session…" : evaluationText[room.session.evaluationStatus] ?? ""}</p>
       </div>
     );
@@ -121,14 +121,14 @@ function LiveRoom({ auth, roomId }: { auth: AuthSession; roomId: string }) {
 
   return (
     <div className="grid gap-4 pt-8 pb-14 sm:pt-10 sm:pb-20">
-      <header className="flex flex-col gap-6 rounded-[10px] border border-[#e3e1d9] bg-card p-5 sm:flex-row sm:items-end sm:justify-between sm:p-7.5">
+      <header className="panel flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
         <div className="min-w-0">
-          <Kicker className="gap-2 text-[9px]">
+          <Kicker className="gap-2">
             <StatusDot tone={youReconnecting ? "checking" : "live"} />
             {youReconnecting ? "RECONNECTING" : "LIVE DEBATE"}
           </Kicker>
           <h1 className="mt-3 font-display text-[clamp(22px,3vw,32px)] leading-tight font-bold tracking-[-1px] wrap-break-word">{topic}</h1>
-          <p className="mt-2 text-[11px] text-muted">{room.room.durationSeconds / 60} min · Audio only · Both microphones open</p>
+          <p className="mt-2 text-label text-muted">{room.room.durationSeconds / 60} min · Audio only · Both microphones open</p>
         </div>
         {remainingMs === null ? <p role="timer">Synchronizing…</p> : <DebateTimer remainingMs={remainingMs} totalMs={room.room.durationSeconds * 1000} />}
       </header>
@@ -147,8 +147,8 @@ function LiveRoom({ auth, roomId }: { auth: AuthSession; roomId: string }) {
       )}
 
       <div className="grid items-start gap-4 tab:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
-        <div className="grid gap-4">
-          <div className="grid grid-cols-2 gap-3">
+        <div className="grid min-w-0 gap-4">
+          <div className="grid gap-3 min-[360px]:grid-cols-2">
             <SpeakerCard participant={you} />
             <SpeakerCard participant={opponent} graceLabel={opponentOffline ? "up to 60s grace" : undefined} />
           </div>
@@ -163,7 +163,7 @@ function LiveRoom({ auth, roomId }: { auth: AuthSession; roomId: string }) {
             onRetryPermission={audio.start}
             onEnd={() => setConfirmOpen(true)}
           />
-          {audio.status === "connected" && <button type="button" className="text-left text-xs underline" onClick={audio.startPlayback}>Can't hear your opponent? Enable playback</button>}
+          {audio.status === "connected" && <button type="button" className="min-h-8 text-left text-sm underline underline-offset-4" onClick={audio.startPlayback}>Can't hear your opponent? Enable playback</button>}
 
           <StatsProbe room={audio.room} />
         </div>

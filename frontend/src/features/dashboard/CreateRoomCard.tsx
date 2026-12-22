@@ -39,10 +39,10 @@ function InviteReady({ result, onReset }: { result: CreateRoomResult; onReset: (
 
   return (
     <div className="grid gap-4">
-      <div className="rounded-[7px] border border-olive-light bg-[#fbfdef] p-4">
-        <p className="text-[11px] font-bold text-[#55574f]">Invite code</p>
+      <div className="rounded-[7px] border border-olive-light bg-positive-bg p-4">
+        <p className="text-label font-bold text-muted">Invite code</p>
         <p className="mt-2 font-mono text-[22px] font-bold tracking-[2px] break-all select-all">{result.inviteCode}</p>
-        <p className="mt-2 text-[11px] leading-normal text-muted">
+        <p className="mt-2 text-label leading-normal text-muted">
           Share it with your opponent. It expires in 24 hours or when the room closes.
         </p>
       </div>
@@ -59,7 +59,7 @@ function InviteReady({ result, onReset }: { result: CreateRoomResult; onReset: (
           Create another room
         </Button>
       </div>
-      <p role="status" className="min-h-4 text-[11px] text-muted">
+      <p role="status" className="min-h-4 text-label text-muted">
         {copyStatus}
       </p>
     </div>
@@ -103,9 +103,9 @@ export function CreateRoomCard({ onCreate }: { onCreate: (input: CreateRoomInput
   return (
     <section
       aria-labelledby="create-heading"
-      className="flex min-w-0 flex-col rounded-[10px] border border-[#e3e1d9] bg-card p-5 sm:p-7.5"
+      className="flex min-w-0 flex-col rounded-[10px] border border-line bg-card p-5 sm:p-7.5"
     >
-      <Kicker className="text-[9px]">NEW DEBATE</Kicker>
+      <Kicker>NEW DEBATE</Kicker>
       <h2 id="create-heading" className="mt-3 font-display text-[22px] font-bold tracking-[-1px]">
         {result ? "Your room is ready." : "Start a debate."}
       </h2>
@@ -143,7 +143,7 @@ export function CreateRoomCard({ onCreate }: { onCreate: (input: CreateRoomInput
 
           <div className="grid gap-2">
             <div className="flex items-baseline justify-between">
-              <label htmlFor={durationId} className="text-[11px] font-bold text-[#55574f]">
+              <label htmlFor={durationId} className="text-label font-bold text-muted">
                 Duration
               </label>
               <output htmlFor={durationId} className="text-[13px] font-bold tabular-nums">
@@ -162,14 +162,14 @@ export function CreateRoomCard({ onCreate }: { onCreate: (input: CreateRoomInput
               disabled={submitting}
               className="h-6 w-full cursor-pointer accent-ink"
             />
-            <div className="flex justify-between text-[10px] text-faint" aria-hidden="true">
+            <div className="flex justify-between text-meta text-faint" aria-hidden="true">
               <span>{DURATION_MIN} min</span>
               <span>{DURATION_MAX} min</span>
             </div>
           </div>
 
           {errors.form && (
-            <p role="alert" className="rounded-[5px] border border-danger-line bg-[#fff4f1] px-3 py-2.75 text-xs text-danger">
+            <p role="alert" className="rounded-[5px] border border-danger-line bg-danger-bg px-3 py-2.75 text-xs text-danger">
               {errors.form}
             </p>
           )}

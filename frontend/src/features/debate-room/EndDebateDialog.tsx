@@ -44,7 +44,7 @@ export function EndDebateDialog({ open, onCancel, onConfirm }: EndDebateDialogPr
   }
 
   return (
-    <div className="fixed inset-0 z-40 grid place-items-center bg-[rgb(32_33_30/45%)] p-4" onMouseDown={onCancel}>
+    <div className="fixed inset-0 z-40 grid place-items-center bg-ink/50 p-4" onMouseDown={onCancel}>
       <div
         ref={panelRef}
         role="dialog"
@@ -53,7 +53,7 @@ export function EndDebateDialog({ open, onCancel, onConfirm }: EndDebateDialogPr
         aria-describedby="end-description"
         onKeyDown={onKeyDown}
         onMouseDown={(event) => event.stopPropagation()}
-        className="w-full max-w-100 rounded-[10px] bg-card p-6 shadow-[0_24px_70px_rgb(32_33_30/25%)]"
+        className="w-full max-w-100 rounded-[10px] bg-card p-6 shadow-dialog"
       >
         <h2 id="end-title" className="font-display text-xl font-bold tracking-[-0.5px]">
           End the debate for both of you?

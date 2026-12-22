@@ -6,8 +6,8 @@ export function EmptyState() {
       role="status"
       className="rounded-[10px] border border-dashed border-line-strong bg-card px-6 py-12 text-center"
     >
-      <p className="text-[11px] font-bold tracking-[0.8px] text-faint">NO DEBATES YET</p>
-      <p className="mx-auto mt-3 max-w-110 text-[12px] leading-[1.7] text-muted">
+      <p className="text-label font-bold tracking-[0.8px] text-faint">NO DEBATES YET</p>
+      <p className="mx-auto mt-3 max-w-110 text-label leading-[1.7] text-muted">
         You haven't completed a debate yet. Start one from the dashboard, or join a room with an invite code.
       </p>
       <Link

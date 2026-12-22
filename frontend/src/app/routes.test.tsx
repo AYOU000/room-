@@ -1,11 +1,15 @@
 import { screen } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { setAuthSession } from "../lib/auth-session";
 import { renderRoute } from "../test/render";
 
 describe("routes", () => {
   beforeEach(() => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({ status: "ok" }))));
   });
+
+  afterEach(() => setAuthSession(null));
 
   it("renders the home page inside the shell", async () => {
     renderRoute("/");
@@ -14,6 +18,32 @@ describe("routes", () => {
     expect(screen.getByRole("link", { name: /room home/i })).toHaveAttribute("href", "/");
     expect(screen.getByRole("contentinfo")).toHaveTextContent("Made for thoughtful disagreement.");
     expect(await screen.findByText("Systems operational")).toBeInTheDocument();
+  });
+
+  it("opens sign-in when a visitor starts a debate", async () => {
+    const user = userEvent.setup();
+    const { router } = renderRoute("/");
+    const start = screen.getByRole("link", { name: "Start a debate" });
+
+    expect(start).toHaveAttribute("href", "/login");
+    await user.click(start);
+
+    expect(router.state.location.pathname).toBe("/login");
+    expect(screen.getByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+  });
+
+  it("opens the live lobby when a signed-in member starts a debate", async () => {
+    setAuthSession({ userId: "member", accessToken: "fixture" });
+    const user = userEvent.setup();
+    const { router } = renderRoute("/");
+    const start = screen.getByRole("link", { name: "Start a debate" });
+
+    expect(start).toHaveAttribute("href", "/lobby");
+    await user.click(start);
+
+    expect(router.state.location.pathname).toBe("/lobby");
+    expect(screen.getByRole("heading", { name: "Create a room" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Join a room" })).toBeInTheDocument();
   });
 
   it("renders the history route", () => {

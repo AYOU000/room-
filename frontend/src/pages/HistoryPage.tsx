@@ -26,15 +26,15 @@ function ScenarioSwitcher({
   onChange: (value: Scenario) => void;
 }) {
   return (
-    <fieldset className="rounded-[9px] border border-dashed border-[#c9c9bd] px-4 pt-2 pb-3.5">
-      <legend className="px-1.5 text-[9px] font-bold tracking-[1px] text-faint">
+    <fieldset className="rounded-[9px] border border-dashed border-line px-4 pt-2 pb-3.5">
+      <legend className="px-1.5 text-meta font-bold tracking-[1px] text-faint">
         SAMPLE DATA · PREVIEW STATE
       </legend>
       <div className="flex flex-wrap gap-2">
         {scenarios.map((scenario) => (
           <label
             key={scenario.value}
-            className="cursor-pointer rounded-full border border-line bg-card px-3 py-1.5 text-[11px] font-bold text-muted transition-colors has-checked:border-ink has-checked:bg-ink has-checked:text-white has-focus-visible:outline-3 has-focus-visible:outline-focus"
+            className="cursor-pointer rounded-full border border-line bg-card px-3 py-1.5 text-label font-bold text-muted transition-colors has-checked:border-ink has-checked:bg-ink has-checked:text-white has-focus-visible:outline-3 has-focus-visible:outline-focus"
           >
             <input
               type="radio"
@@ -69,7 +69,7 @@ function LoadingPlaceholder() {
           <div className="h-2.5 w-1/2 animate-pulse rounded bg-sand" />
         </div>
       ))}
-      <p className="text-[11px] text-muted">Loading your debates…</p>
+      <p className="text-label text-muted">Loading your debates…</p>
     </div>
   );
 }
@@ -83,7 +83,7 @@ function ErrorPanel({ onRetry }: { onRetry: () => void }) {
       <p className="font-display text-[18px] font-bold tracking-[-0.5px] text-danger">
         Couldn't load your history
       </p>
-      <p className="mt-2 text-[12px] leading-[1.7] text-[#6e3a32]">
+      <p className="mt-2 text-label leading-[1.7] text-danger">
         The server didn't respond. Your debates are not lost — please try again.
       </p>
       <div className="mt-4">
@@ -118,7 +118,7 @@ function MemberHistory({session}: {session: AuthSession}) {
     return () => controller.abort();
   },[session.accessToken,page,attempt]);
   return <div className="grid gap-5 py-10">
-    <h1 className="font-display text-3xl font-bold">Your past debates</h1>
+    <h1 className="page-title">Your past debates</h1>
     {failed ? <ErrorPanel onRetry={() => setAttempt(n => n+1)} /> :
       !result ? <LoadingPlaceholder /> : result.entries.length === 0 ? <EmptyState /> :
       <section className="overflow-hidden rounded-[10px] border border-line bg-card">
@@ -145,19 +145,19 @@ function HistoryPreview() {
       <header className="flex flex-col items-start gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <Kicker className="mb-3">
-            <span aria-hidden="true" className="h-0.5 w-5.75 bg-[#8a9f3c]" />
+            <span aria-hidden="true" className="h-0.5 w-5.75 bg-olive" />
             HISTORY
           </Kicker>
           <h1 className="font-display text-[clamp(28px,4vw,40px)] font-bold tracking-[-2px]">
             Your past debates
             <span className="text-olive">.</span>
           </h1>
-          <p className="mt-2 max-w-110 text-[12px] leading-[1.7] text-muted">
+          <p className="mt-2 max-w-110 text-label leading-[1.7] text-muted">
             Only you and the other participant can see this list. Topics, dates, durations and results stay
             private to both of you.
           </p>
         </div>
-        <span className="rounded border border-dashed border-[#c9c9bd] px-2.5 py-1.5 text-[10px] font-bold tracking-[0.8px] text-faint">
+        <span className="rounded border border-dashed border-line px-2.5 py-1.5 text-meta font-bold tracking-[0.8px] text-faint">
           SAMPLE DATA
         </span>
       </header>
@@ -177,7 +177,7 @@ function HistoryPreview() {
             <h2 id="history-heading" className="font-display text-[20px] font-bold tracking-[-0.5px]">
               All debates
             </h2>
-            <p className="mt-1 text-[11px] text-muted">
+            <p className="mt-1 text-label text-muted">
               Newest first. Click a row to open its results page.
             </p>
           </div>

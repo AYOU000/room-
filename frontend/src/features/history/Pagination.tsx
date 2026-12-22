@@ -16,7 +16,7 @@ export function Pagination({ page, totalPages, totalEntries, pageSize, onChange 
       aria-label="History pages"
       className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-5 py-4 sm:px-7.5"
     >
-      <p className="text-[11px] text-muted tabular-nums">
+      <p className="text-label text-muted tabular-nums">
         {totalEntries === 0 ? (
           "No debates to page through."
         ) : (
@@ -27,7 +27,7 @@ export function Pagination({ page, totalPages, totalEntries, pageSize, onChange 
           </>
         )}
       </p>
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <Button
           variant="outline"
           disabled={page <= 1}
@@ -36,7 +36,7 @@ export function Pagination({ page, totalPages, totalEntries, pageSize, onChange 
         >
           ← Previous
         </Button>
-        <p className="text-[11px] text-muted tabular-nums whitespace-nowrap" aria-live="polite">
+        <p className="text-label text-muted tabular-nums whitespace-nowrap" aria-live="polite">
           Page {page} of {totalPages}
         </p>
         <Button

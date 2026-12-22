@@ -71,14 +71,14 @@ function StrengthBar({ score, label }: { score: 0 | 1 | 2 | 3 | 4; label: string
     score <= 1
       ? "bg-danger"
       : score === 2
-        ? "bg-amber-500"
+        ? "bg-warn"
         : score === 3
           ? "bg-olive"
-          : "bg-emerald-600";
+          : "bg-live";
 
   return (
     <div className="space-y-1.5">
-      <div className="flex items-center justify-between text-[11px]">
+      <div className="flex items-center justify-between text-label">
         <span className="text-muted">Password strength</span>
         <span className="font-bold text-ink">{label}</span>
       </div>
@@ -87,7 +87,7 @@ function StrengthBar({ score, label }: { score: 0 | 1 | 2 | 3 | 4; label: string
           <div
             key={segment}
             className={`h-1.5 rounded-full transition-colors ${
-              score >= segment ? tone : "bg-[#e7e5dd]"
+              score >= segment ? tone : "bg-sand"
             }`}
           />
         ))}
@@ -98,10 +98,10 @@ function StrengthBar({ score, label }: { score: 0 | 1 | 2 | 3 | 4; label: string
 
 function RuleItem({ met, text }: { met: boolean; text: string }) {
   return (
-    <li className={`flex items-center gap-1.5 text-[11px] ${met ? "text-olive" : "text-muted"}`}>
+    <li className={`flex items-center gap-1.5 text-label ${met ? "text-olive" : "text-muted"}`}>
       <span
         aria-hidden="true"
-        className={`inline-grid size-3.5 place-items-center rounded-full text-[9px] font-bold ${
+        className={`inline-grid size-3.5 place-items-center rounded-full text-meta font-bold ${
           met ? "bg-accent text-ink" : "border border-line text-faint"
         }`}
       >
@@ -386,7 +386,7 @@ export function LoginPage() {
       <section className="mx-auto max-w-xl py-10 sm:py-14">
         <div className="rounded-2xl border border-line bg-card p-6 shadow-[0_12px_36px_-18px_rgba(0,0,0,0.12)] sm:p-8">
           <div className="flex flex-wrap items-center justify-between gap-4 border-b border-line pb-6">
-            <div className="flex items-center gap-4">
+            <div className="flex min-w-0 items-center gap-4 [overflow-wrap:anywhere]">
               <AvatarCircle
                 avatarUrl={editAvatar}
                 displayName={editName || session.displayName}
@@ -394,22 +394,22 @@ export function LoginPage() {
                 sizeClass="size-16 text-lg"
               />
               <div>
-                <p className="text-[10px] font-bold tracking-[0.9px] text-olive">ROOM ACCOUNT</p>
+                <p className="text-meta font-bold tracking-[0.9px] text-olive">ROOM ACCOUNT</p>
                 <h1 className="mt-0.5 font-display text-2xl font-bold tracking-[-0.8px] text-ink">
                   {session.displayName || "Your Account"}
                 </h1>
                 <p className="text-xs text-muted">{session.email || "Verified session"}</p>
               </div>
             </div>
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-3 py-1 text-[11px] font-bold text-ink">
-              <span className="size-2 rounded-full bg-emerald-600" aria-hidden="true" />
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-3 py-1 text-label font-bold text-ink">
+              <span className="size-2 rounded-full bg-live" aria-hidden="true" />
               Signed in
             </span>
           </div>
 
           <form onSubmit={handleSaveProfile} noValidate className="mt-6 space-y-5">
             <div>
-              <p className="text-[11px] font-bold text-[#55574f]">Profile photo (optional)</p>
+              <p className="text-label font-bold text-muted">Profile photo (optional)</p>
               <div className="mt-2 flex flex-wrap items-center gap-3">
                 <input
                   ref={accountFileInputRef}
@@ -437,10 +437,10 @@ export function LoginPage() {
                     Remove
                   </Button>
                 )}
-                <span className="text-[11px] text-muted">JPG, PNG, or WebP · max 5 MB</span>
+                <span className="text-label text-muted">JPG, PNG, or WebP · max 5 MB</span>
               </div>
               {editAvatarError && (
-                <p role="alert" className="mt-1.5 text-[11px] text-danger">
+                <p role="alert" className="mt-1.5 text-label text-danger">
                   {editAvatarError}
                 </p>
               )}
@@ -463,19 +463,19 @@ export function LoginPage() {
 
             <div className="grid gap-3 rounded-lg border border-line bg-surface p-3.5 text-xs sm:grid-cols-2">
               <div>
-                <p className="text-[10px] font-bold tracking-[0.6px] text-faint">EMAIL</p>
+                <p className="text-meta font-bold tracking-[0.6px] text-faint">EMAIL</p>
                 <p className="mt-0.5 font-medium text-ink">{session.email || "—"}</p>
               </div>
               <div>
-                <p className="text-[10px] font-bold tracking-[0.6px] text-faint">ACCOUNT ID</p>
-                <p className="mt-0.5 truncate font-mono text-[11px] text-muted">{session.userId}</p>
+                <p className="text-meta font-bold tracking-[0.6px] text-faint">ACCOUNT ID</p>
+                <p className="mt-0.5 break-all font-mono text-label text-muted">{session.userId}</p>
               </div>
             </div>
 
             {profileError && (
               <p
                 role="alert"
-                className="rounded-lg border border-[#ead4cf] bg-danger-bg px-3.5 py-2.5 text-xs font-medium text-danger"
+                className="rounded-lg border border-danger-line bg-danger-bg px-3.5 py-2.5 text-xs font-medium text-danger"
               >
                 {profileError}
               </p>
@@ -483,7 +483,7 @@ export function LoginPage() {
             {profileNotice && (
               <p
                 role="status"
-                className="rounded-lg border border-[#d9ddc8] bg-accent/50 px-3.5 py-2.5 text-xs font-medium text-ink"
+                className="rounded-lg border border-olive bg-positive-bg px-3.5 py-2.5 text-xs font-medium text-ink"
               >
                 {profileNotice}
               </p>
@@ -517,7 +517,7 @@ export function LoginPage() {
     <button
       type="button"
       onClick={() => setShowPassword((prev) => !prev)}
-      className="text-[11px] font-bold text-muted underline-offset-2 hover:text-ink hover:underline"
+      className="min-h-6 text-label font-bold text-muted underline-offset-2 hover:text-ink hover:underline"
     >
       {showPassword ? "Hide" : "Show"}
     </button>
@@ -538,7 +538,7 @@ export function LoginPage() {
                 ? "Create your account"
                 : "Finish setting up"}
           </h1>
-          <p className="mt-1.5 text-xs leading-relaxed text-muted">
+          <p className="mt-1.5 text-sm leading-relaxed text-muted">
             {mode === "login"
               ? "Use your Room account to join live debates and view results."
               : registerStep === 1
@@ -558,8 +558,8 @@ export function LoginPage() {
             role="tab"
             aria-selected={mode === "login"}
             onClick={() => switchMode("login")}
-            className={`rounded-md py-2 text-xs font-bold transition-colors ${
-              mode === "login" ? "bg-card text-ink shadow-xs" : "text-muted hover:text-ink"
+            className={`min-h-11 rounded-md px-1 py-2 text-sm font-bold transition-colors ${
+              mode === "login" ? "bg-ink text-white shadow-xs" : "text-muted hover:text-ink"
             }`}
           >
             Sign in
@@ -569,8 +569,8 @@ export function LoginPage() {
             role="tab"
             aria-selected={mode === "register"}
             onClick={() => switchMode("register")}
-            className={`rounded-md py-2 text-xs font-bold transition-colors ${
-              mode === "register" ? "bg-card text-ink shadow-xs" : "text-muted hover:text-ink"
+            className={`min-h-11 rounded-md px-1 py-2 text-sm font-bold transition-colors ${
+              mode === "register" ? "bg-ink text-white shadow-xs" : "text-muted hover:text-ink"
             }`}
           >
             Create account
@@ -581,7 +581,7 @@ export function LoginPage() {
         {bannerError && (
           <div
             role="alert"
-            className="mt-5 rounded-lg border border-[#ead4cf] bg-danger-bg px-3.5 py-3 text-xs leading-relaxed text-danger"
+            className="mt-5 rounded-lg border border-danger-line bg-danger-bg px-3.5 py-3 text-xs leading-relaxed text-danger"
           >
             <p className="font-bold">{bannerError}</p>
             {duplicateEmailDetected && (
@@ -714,13 +714,13 @@ export function LoginPage() {
                     />
                     <div className="min-w-0">
                       <p className="truncate text-xs font-bold text-ink">{displayName.trim()}</p>
-                      <p className="truncate text-[11px] text-muted">{email.trim().toLowerCase()}</p>
+                      <p className="truncate text-label text-muted">{email.trim().toLowerCase()}</p>
                     </div>
                   </div>
                   <button
                     type="button"
                     onClick={() => setRegisterStep(1)}
-                    className="shrink-0 text-[11px] font-bold text-ink underline-offset-2 hover:underline"
+                    className="shrink-0 text-label font-bold text-ink underline-offset-2 hover:underline"
                   >
                     Edit
                   </button>
@@ -736,10 +736,10 @@ export function LoginPage() {
                       sizeClass="size-13 text-sm"
                     />
                     <div className="min-w-0 flex-1">
-                      <p className="text-[11px] font-bold text-ink">
+                      <p className="text-label font-bold text-ink">
                         Profile photo <span className="font-normal text-muted">(optional)</span>
                       </p>
-                      <p className="mt-0.5 text-[11px] text-muted">
+                      <p className="mt-0.5 text-label text-muted">
                         JPG, PNG, or WebP up to 5 MB.
                       </p>
                       <div className="mt-2 flex flex-wrap gap-2">
@@ -753,7 +753,7 @@ export function LoginPage() {
                         <button
                           type="button"
                           onClick={() => registerFileInputRef.current?.click()}
-                          className="rounded border border-line bg-card px-2.5 py-1 text-[11px] font-bold text-ink transition-colors hover:bg-surface"
+                          className="rounded border border-line-strong bg-card px-2.5 py-1 text-label font-bold text-ink transition-colors hover:bg-surface"
                         >
                           {avatarPreview ? "Change photo" : "Choose photo"}
                         </button>
@@ -764,7 +764,7 @@ export function LoginPage() {
                               setAvatarPreview(null);
                               setAvatarError(undefined);
                             }}
-                            className="rounded px-2 py-1 text-[11px] font-bold text-danger hover:underline"
+                            className="rounded px-2 py-1 text-label font-bold text-danger hover:underline"
                           >
                             Remove
                           </button>
@@ -773,7 +773,7 @@ export function LoginPage() {
                     </div>
                   </div>
                   {avatarError && (
-                    <p role="alert" className="mt-2 text-[11px] text-danger">
+                    <p role="alert" className="mt-2 text-label text-danger">
                       {avatarError}
                     </p>
                   )}

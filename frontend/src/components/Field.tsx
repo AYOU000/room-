@@ -1,7 +1,7 @@
 import { useId, type InputHTMLAttributes, type ReactNode, type TextareaHTMLAttributes } from "react";
 
 export const controlClass =
-  "w-full min-w-0 rounded-[5px] border border-[#e1dfd6] bg-card px-3 text-[13px] text-ink outline-none transition-colors placeholder:text-[#a1a198] focus:border-[#8b9b50] focus:outline-3 focus:outline-[rgb(139_155_80/12%)] disabled:bg-[#f2f1eb] disabled:text-[#73746d] aria-invalid:border-danger";
+  "w-full min-w-0 rounded-lg border border-line-strong bg-card px-3 text-base font-normal text-ink transition-colors placeholder:text-faint focus:border-ink disabled:bg-sand disabled:text-muted aria-invalid:border-danger sm:text-[15px]";
 
 type FieldShellProps = {
   id: string;
@@ -16,18 +16,18 @@ function FieldShell({ id, label, hint, error, aside, children }: FieldShellProps
   return (
     <div className="grid gap-2">
       <div className="flex items-baseline justify-between gap-3">
-        <label htmlFor={id} className="text-[11px] font-bold text-[#55574f]">
+        <label htmlFor={id} className="text-sm font-bold text-ink">
           {label}
         </label>
         {aside}
       </div>
       {children}
       {error ? (
-        <p id={`${id}-error`} className="text-[11px] leading-normal text-danger">
+        <p id={`${id}-error`} className="text-label leading-normal text-danger">
           {error}
         </p>
       ) : hint ? (
-        <p id={`${id}-hint`} className="text-[11px] leading-normal text-muted">
+        <p id={`${id}-hint`} className="text-label leading-relaxed text-muted">
           {hint}
         </p>
       ) : null}
@@ -88,7 +88,7 @@ export function TextAreaField({ label, hint, error, aside, className = "", ...pr
 export function CharCount({ value, max }: { value: string; max: number }) {
   const over = value.length > max;
   return (
-    <span className={`text-[10px] tabular-nums ${over ? "font-bold text-danger" : "text-faint"}`}>
+    <span className={`text-meta tabular-nums ${over ? "font-bold text-danger" : "text-faint"}`}>
       {value.length} / {max}
     </span>
   );

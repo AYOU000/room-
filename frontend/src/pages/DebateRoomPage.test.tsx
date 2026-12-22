@@ -133,6 +133,8 @@ describe("DebateRoomPage (live)", () => {
     renderRoute("/room/room-1");
     expect(await screen.findByRole("heading", { name: /debate interrupted/i })).toBeInTheDocument();
     expect(screen.getByText(/evaluation unavailable/i)).toBeInTheDocument();
+    expect(screen.queryByText("Sample evaluation")).toBeNull();
+    expect(screen.getByRole("link", { name: "View results" })).toHaveAttribute("href", "/results/session-1");
   });
 
   it("requires sign-in", () => {

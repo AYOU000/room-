@@ -21,7 +21,7 @@ function Topbar() {
   const session = useAuthSession();
 
   return (
-    <header className="flex h-17 items-center justify-between border-b border-line sm:h-20.5">
+    <header className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 gap-y-2 border-b border-line py-3 sm:flex sm:min-h-20 sm:justify-between sm:gap-4">
       <Link
         to="/"
         aria-label="Room home"
@@ -33,27 +33,27 @@ function Topbar() {
         <span>room</span>
       </Link>
 
-      <p role="status" className="flex items-center gap-1.5 text-[10px] text-muted sm:gap-2.25 sm:text-xs">
+      <p role="status" className="col-span-2 row-start-2 flex items-center gap-2 text-meta text-muted sm:text-label">
         <StatusDot tone={apiStatusTone[status]} />
         {statusLabel[status]}
       </p>
 
-      <div className="flex items-center gap-3 sm:gap-5">
+      <div className="flex min-w-0 items-center justify-end gap-2 sm:gap-5">
         {session ? (
           <Link
             to="/account"
-            className="inline-flex items-center gap-2 rounded-full border border-line bg-card py-1 pr-3 pl-1 text-[11px] font-bold text-ink transition-colors hover:border-olive-light hover:bg-surface sm:text-xs"
+            className="inline-flex min-h-10 min-w-0 items-center gap-1.5 rounded-full border border-line-strong bg-card px-1.5 text-label font-bold transition-colors hover:bg-surface sm:pr-3"
           >
             {session.avatarUrl ? (
               <img
                 src={session.avatarUrl}
                 alt=""
-                className="size-6 rounded-full object-cover"
+                className="size-6 shrink-0 rounded-full object-cover"
               />
             ) : (
               <span
                 aria-hidden="true"
-                className="grid size-6 place-items-center rounded-full bg-ink text-[10px] font-bold text-accent"
+                className="grid size-6 shrink-0 place-items-center rounded-full bg-ink text-meta font-bold text-accent"
               >
                 {getInitials(session.displayName, session.email)}
               </span>
@@ -63,17 +63,17 @@ function Topbar() {
         ) : (
           <Link
             to="/login"
-            className="rounded-full border border-line bg-card px-3.5 py-1.5 text-[11px] font-bold text-ink transition-colors hover:border-olive-light hover:bg-surface sm:text-xs"
+            className="inline-flex min-h-10 shrink-0 items-center rounded-full border border-line-strong bg-card px-3 text-label font-bold text-ink transition-colors hover:bg-surface"
           >
             Sign in
           </Link>
         )}
 
-        <Link to="/dashboard" className="group flex items-center gap-1.5 text-[11px] font-bold sm:gap-3 sm:text-[13px]">
+        <Link to="/dashboard" className="group flex min-h-10 shrink-0 items-center gap-1.5 text-label font-bold sm:gap-2.5 sm:text-sm">
           Dashboard
           <span
             aria-hidden="true"
-            className="grid size-6.25 place-items-center rounded-full border border-line transition group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:bg-accent sm:size-7.5"
+            className="hidden size-8 place-items-center rounded-full bg-ink text-accent transition group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:bg-ink-hover min-[370px]:grid"
           >
             ↗
           </span>
@@ -89,10 +89,10 @@ function Footer() {
       <Link to="/" className="font-display text-[19px] font-extrabold tracking-[-1px]">
         room<span className="text-olive">.</span>
       </Link>
-      <p className="order-3 m-0 w-full text-[10px] text-faint sm:order-0 sm:w-auto">
+      <p className="order-3 m-0 w-full text-meta text-faint sm:order-0 sm:w-auto">
         Made for thoughtful disagreement.
       </p>
-      <span className="text-[10px] font-bold tracking-[0.7px] text-faint">© 2026 ROOM PROJECT</span>
+      <span className="text-meta font-bold tracking-[0.7px] text-faint">© 2026 ROOM PROJECT</span>
     </footer>
   );
 }
@@ -152,7 +152,7 @@ export function AppShell() {
       </a>
       <div className="mx-auto w-[calc(100%-36px)] sm:w-[min(1160px,calc(100%-64px))]">
         <Topbar />
-        <main id="main">
+        <main id="main" tabIndex={-1}>
           {restoring && !session ? <p role="status" className="py-20 text-center text-sm text-muted">Restoring your session…</p> : <Outlet />}
         </main>
         <Footer />
