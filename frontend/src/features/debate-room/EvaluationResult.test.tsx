@@ -92,3 +92,20 @@ it('displays the live claim citation and its UTC access time',async()=>{
   expect(screen.getByText(source.accessedAt)).toBeInTheDocument();
   expect(screen.getByText(/checked against a live publisher document/)).toBeInTheDocument();
 });
+
+it('keeps the official criterion bars and feedback with the correct speaker when the opponent is first', async () => {
+  const other = { ...row, participantId: 'bob', reasoning: 14, total: 72, feedback: 'Opponent feedback' };
+  server(async () => Response.json({ ...result('completed'), participantResults: [other, row], evidenceVerification: 'unavailable' }));
+  renderRoute(path);
+
+  const opponent = (await screen.findByRole('heading', { name: 'Opponent · 72/100' })).closest('section')!;
+  const own = screen.getByRole('heading', { name: 'You · 76/100' }).closest('section')!;
+  expect(opponent).toHaveTextContent('Opponent feedback');
+  expect(own).toHaveTextContent(feedback);
+  expect(opponent).toHaveTextContent('14/25');
+  expect(own).toHaveTextContent('18/25');
+  expect(opponent.querySelectorAll('dd [aria-hidden] > span')[1]).toHaveStyle({ width: '56%' });
+  expect(own.querySelectorAll('dd [aria-hidden] > span')[1]).toHaveStyle({ width: '72%' });
+  expect(screen.queryByText('Tied totals')).toBeNull();
+  expect(screen.getByText('Evidence verification was unavailable.')).toBeInTheDocument();
+});

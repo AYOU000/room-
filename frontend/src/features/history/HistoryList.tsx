@@ -8,7 +8,7 @@ const dateFormat = new Intl.DateTimeFormat("en-GB", {
 });
 
 const statusLabel: Record<HistoryStatus, { text: string; className: string }> = {
-  completed: { text: "Completed", className: "border-olive-light bg-[#fbfdef] text-olive-dark" },
+  completed: { text: "Completed", className: "border-olive-light bg-positive-bg text-olive-dark" },
   interrupted: { text: "Interrupted", className: "border-caution-line bg-caution-bg text-caution" },
   cancelled: { text: "Cancelled", className: "border-line bg-surface text-muted" },
 };
@@ -23,7 +23,7 @@ const evaluationText: Record<Exclude<HistoryEvaluation, "completed">, string> = 
 function Result({ entry }: { entry: HistoryEntry }) {
   if (entry.evaluation !== "completed" || !entry.scores) {
     const key = entry.evaluation as keyof typeof evaluationText;
-    return <span className="text-[11px] text-muted">{evaluationText[key]}</span>;
+    return <span className="text-label text-muted">{evaluationText[key]}</span>;
   }
   const { you, opponent } = entry.scores;
   const relation = you === opponent ? "Tie" : you > opponent ? "Higher score" : "Lower score";
@@ -32,7 +32,7 @@ function Result({ entry }: { entry: HistoryEntry }) {
       <span className="text-[14px] font-bold tabular-nums">
         {you} <span className="text-faint">–</span> {opponent}
       </span>
-      <span className="text-[10px] text-muted">{relation}</span>
+      <span className="text-meta text-muted">{relation}</span>
     </span>
   );
 }
@@ -46,11 +46,11 @@ export function HistoryList({ entries, official = false }: { entries: HistoryEnt
           <li key={entry.sessionId} className="border-b border-line last:border-b-0">
             <Link
               to={official ? `/sessions/${encodeURIComponent(entry.sessionId)}/result` : `/results/${encodeURIComponent(entry.sessionId)}`}
-              className="grid gap-3 px-5 py-4 transition-colors hover:bg-surface sm:grid-cols-[1fr_auto] sm:items-center sm:gap-6 sm:px-7.5"
+              className="grid gap-3 px-5 py-4 transition-colors hover:bg-surface focus-visible:-outline-offset-4 sm:grid-cols-[1fr_auto] sm:items-center sm:gap-6 sm:px-7.5"
             >
               <div className="min-w-0">
-                <p className="text-[13px] leading-snug font-bold wrap-break-word">{entry.topic}</p>
-                <p className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-muted">
+                <p className="text-[15px] leading-snug font-bold wrap-break-word">{entry.topic}</p>
+                <p className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-label text-muted">
                   <span>vs {entry.opponentName}</span>
                   <span aria-hidden="true">·</span>
                   <time dateTime={entry.startedAt}>
@@ -60,9 +60,9 @@ export function HistoryList({ entries, official = false }: { entries: HistoryEnt
                   <span>{entry.durationMinutes} min</span>
                 </p>
               </div>
-              <div className="flex items-center justify-between gap-4 sm:justify-end">
+              <div className="flex flex-wrap items-center justify-between gap-3 sm:justify-end">
                 <span
-                  className={`rounded border px-2 py-1 text-[10px] font-bold ${status.className}`}
+                  className={`rounded border px-2 py-1 text-meta font-bold ${status.className}`}
                 >
                   {status.text}
                 </span>

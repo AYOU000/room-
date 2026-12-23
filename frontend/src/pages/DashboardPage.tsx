@@ -25,7 +25,7 @@ function DashboardPreview() {
       <header className="mb-3 flex flex-col items-start gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <Kicker className="mb-3">
-            <span aria-hidden="true" className="h-0.5 w-5.75 bg-[#8a9f3c]" />
+            <span aria-hidden="true" className="h-0.5 w-5.75 bg-olive" />
             DASHBOARD
           </Kicker>
           <h1 className="font-display text-[clamp(30px,4vw,42px)] font-bold tracking-[-2px]">
@@ -33,12 +33,12 @@ function DashboardPreview() {
             <span className="text-olive">.</span>
           </h1>
         </div>
-        <span className="rounded border border-dashed border-[#c9c9bd] px-2.5 py-1.5 text-[10px] font-bold tracking-[0.8px] text-faint">
+        <span className="rounded border border-dashed border-line px-2.5 py-1.5 text-meta font-bold tracking-[0.8px] text-faint">
           SAMPLE DATA
         </span>
       </header>
 
-      <Link to="/lobby" className="rounded border p-4 font-bold">Open live room lobby →</Link>
+      <Link to="/lobby" className="lobby-link">Open live room lobby →</Link>
 
       <StatsSummary stats={sampleStats} />
 

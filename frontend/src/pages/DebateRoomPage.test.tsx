@@ -53,6 +53,14 @@ const snapshot = (state: string, extra: Record<string, unknown> = {}) => ({
 
 let current: ReturnType<typeof snapshot>;
 const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+  if (url.endsWith("/sessions/session-1/result")) return new Response(JSON.stringify({
+    sessionId: "session-1", status: "completed", assessmentNotice: "AI assessment.", evidenceVerification: "disabled",
+    rubricVersion: "v0.1", modelId: "test", evaluatedAt: serverTime, claimChecks: [], failureCode: null,
+    participantResults: ["creator", "guest"].map((participantId, i) => ({
+      participantId, argumentQuality: 20, reasoning: 20, relevance: 20, persuasiveness: 18 + i, total: 78 + i,
+      feedback: "State the main claim more clearly.",
+    })),
+  }));
   if (url.endsWith("/media-token")) return new Response(JSON.stringify({ token: "lk", serverUrl: "wss://media.example", grantMode: "active" }));
   if (url.endsWith("/start")) return new Response(JSON.stringify(current));
   if (url.endsWith("/finish")) { current = snapshot("ended", { endReason: "user_end", serverTime: "2030-01-01T00:01:00.000Z" }); return new Response(JSON.stringify(current)); }
@@ -133,6 +141,19 @@ describe("DebateRoomPage (live)", () => {
     renderRoute("/room/room-1");
     expect(await screen.findByRole("heading", { name: /debate interrupted/i })).toBeInTheDocument();
     expect(screen.getByText(/evaluation unavailable/i)).toBeInTheDocument();
+    expect(screen.queryByText("Sample evaluation")).toBeNull();
+    expect(screen.getByRole("link", { name: "View results" })).toHaveAttribute("href", "/results/session-1");
+  });
+
+  it("opens the authenticated result automatically when the ended session completes", async () => {
+    vi.mocked(createLocalAudioTrack).mockClear();
+    current = snapshot("ended", { endReason: "timer", evaluationStatus: "completed" });
+    const { router } = renderRoute("/room/room-1");
+    await vi.waitFor(() => expect(router.state.location.pathname).toBe("/sessions/session-1/result"));
+    expect(router.state.historyAction).toBe("REPLACE");
+    expect(await screen.findByRole("heading", { name: /78\/100/ })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: /79\/100/ })).toBeInTheDocument();
+    expect(createLocalAudioTrack).not.toHaveBeenCalled();
   });
 
   it("requires sign-in", () => {

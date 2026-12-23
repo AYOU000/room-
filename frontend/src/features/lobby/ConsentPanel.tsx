@@ -52,13 +52,13 @@ export function ConsentPanel({ details, checked, onCheckedChange, disabled }: Co
       aria-labelledby={headingId}
       className="rounded-[10px] border border-line bg-card p-5 sm:p-7.5"
     >
-      <h3
+      <h2
         id={headingId}
         className="font-display text-[18px] font-bold tracking-[-0.5px]"
       >
         Before you mark yourself ready
-      </h3>
-      <p className="mt-1.5 text-[11px] text-muted">
+      </h2>
+      <p className="mt-1.5 text-label text-muted">
         Read these five points. Acknowledging them is required before the debate can start.
       </p>
 
@@ -68,12 +68,12 @@ export function ConsentPanel({ details, checked, onCheckedChange, disabled }: Co
             key={item.title}
             className="grid grid-cols-[32px_1fr] gap-3 border-t border-line pt-4 first:border-t-0 first:pt-0"
           >
-            <span className="pt-0.5 text-[11px] font-bold text-olive tabular-nums">
+            <span className="pt-0.5 text-label font-bold text-olive tabular-nums">
               {String(index + 1).padStart(2, "0")}
             </span>
             <div>
-              <p className="text-[12px] font-bold">{item.title}</p>
-              <p className="mt-1 text-[12px] leading-[1.7] text-muted wrap-break-word">{item.body}</p>
+              <p className="text-label font-bold">{item.title}</p>
+              <p className="mt-1 text-label leading-[1.7] text-muted wrap-break-word">{item.body}</p>
             </div>
           </li>
         ))}
@@ -81,7 +81,7 @@ export function ConsentPanel({ details, checked, onCheckedChange, disabled }: Co
 
       <label
         htmlFor={checkboxId}
-        className="mt-6 flex items-start gap-2.5 rounded-[7px] border border-line bg-surface p-3.5 text-[12px] leading-[1.6]"
+        className="mt-6 flex items-start gap-2.5 rounded-[7px] border border-line bg-surface p-3.5 text-label leading-[1.6]"
       >
         <input
           id={checkboxId}
@@ -89,7 +89,7 @@ export function ConsentPanel({ details, checked, onCheckedChange, disabled }: Co
           checked={checked}
           disabled={disabled}
           onChange={(event) => onCheckedChange(event.target.checked)}
-          className="mt-0.5 size-4"
+          className="mt-0.5 size-5 shrink-0"
         />
         <span>
           I have reviewed the five points above and consent to the topic, the local transcript, the external

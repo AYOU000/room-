@@ -25,14 +25,14 @@ export function StatsSummary({ stats }: { stats: DashboardStats }) {
       <h2 id="stats-heading" className="sr-only">
         Your stats
       </h2>
-      <dl className="grid grid-cols-2 gap-3 tab:grid-cols-4">
+      <dl className="grid grid-cols-2 gap-3 [overflow-wrap:anywhere] tab:grid-cols-4">
         {toTiles(stats).map((tile) => (
           <div key={tile.label} className="flex flex-col rounded-[9px] border border-line bg-card px-4 py-4 sm:px-5">
-            <dt className="text-[11px] font-bold text-muted">{tile.label}</dt>
-            <dd className="order-first mb-2 text-[28px] leading-none font-semibold tracking-[-1px] sm:text-[32px]">
+            <dt className="text-label font-bold text-muted">{tile.label}</dt>
+            <dd className="order-first mb-2 font-display text-[28px] tabular-nums leading-none font-semibold tracking-[-1px] sm:text-[32px]">
               {tile.value}
             </dd>
-            <dd className="mt-1.5 text-[10px] leading-normal text-faint">{tile.detail}</dd>
+            <dd className="mt-1.5 text-meta leading-normal text-faint">{tile.detail}</dd>
           </div>
         ))}
       </dl>

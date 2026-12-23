@@ -43,10 +43,10 @@ export function ScoreCard({ participant, peerTotal }: ScoreCardProps) {
       className="rounded-[10px] border border-line bg-card p-5 sm:p-7.5"
     >
       <header className="flex flex-wrap items-baseline justify-between gap-3">
-        <h3 className="font-display text-[18px] font-bold tracking-[-0.5px] wrap-break-word">
+        <h2 className="font-display text-[18px] font-bold tracking-[-0.5px] wrap-break-word">
           {headingLabel}
-        </h3>
-        <p className="text-[11px] text-muted whitespace-nowrap">{relation(total, peerTotal)}</p>
+        </h2>
+        <p className="text-label text-muted whitespace-nowrap">{relation(total, peerTotal)}</p>
       </header>
 
       <div className="mt-4 flex items-baseline gap-2">
@@ -63,19 +63,19 @@ export function ScoreCard({ participant, peerTotal }: ScoreCardProps) {
           return (
             <li key={subscore.criterion}>
               <div className="flex items-baseline justify-between gap-3">
-                <span className="text-[12px] font-bold">{criterionLabel[subscore.criterion]}</span>
+                <span className="text-label font-bold">{criterionLabel[subscore.criterion]}</span>
                 <span
-                  className={`text-[12px] tabular-nums ${value === null ? "text-faint" : "text-muted"}`}
+                  className={`text-label tabular-nums ${value === null ? "text-faint" : "text-muted"}`}
                 >
                   {formatValue(value)}
                 </span>
               </div>
               <div
                 aria-hidden="true"
-                className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-sand"
+                className="score-track"
               >
                 <div
-                  className={`h-full ${value === null ? "bg-line-strong" : "bg-olive"}`}
+                  className={`h-full ${value === null ? "bg-line-strong" : isYou ? "bg-olive" : "bg-comparison"}`}
                   style={{ width: `${percent}%` }}
                 />
               </div>
@@ -85,11 +85,11 @@ export function ScoreCard({ participant, peerTotal }: ScoreCardProps) {
       </ul>
 
       <div className="mt-5 border-t border-line pt-4">
-        <p className="text-[11px] font-bold tracking-[0.8px] text-faint">FEEDBACK</p>
+        <p className="text-label font-bold tracking-[0.8px] text-faint">FEEDBACK</p>
         {feedback ? (
-          <p className="mt-2 text-[12px] leading-[1.7] wrap-break-word">{feedback}</p>
+          <p className="mt-2 text-sm leading-[1.7] wrap-break-word">{feedback}</p>
         ) : (
-          <p className="mt-2 text-[12px] leading-[1.7] text-muted">
+          <p className="mt-2 text-label leading-[1.7] text-muted">
             Feedback is not available for this participant.
           </p>
         )}

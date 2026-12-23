@@ -55,15 +55,17 @@ export function MemberDashboard({ auth }: { auth: AuthSession }) {
 
   return (
     <div className="grid gap-5 pt-10 pb-14 sm:pt-13.5 sm:pb-21.25">
-      <h1 className="mb-3 font-display text-[clamp(30px,4vw,42px)] font-bold tracking-[-2px] wrap-break-word">
-        Welcome back{auth.displayName ? `, ${auth.displayName}` : ""}<span className="text-olive">.</span>
-      </h1>
-      <Link to="/lobby" className="rounded border p-4 font-bold">Open live room lobby →</Link>
+      <header className="flex flex-wrap items-center justify-between gap-4 pb-2">
+        <h1 className="page-title min-w-0 [overflow-wrap:anywhere]">
+          Welcome back{auth.displayName ? `, ${auth.displayName}` : ""}<span className="text-olive">.</span>
+        </h1>
+        <Link to="/lobby" className="lobby-link">Open live room lobby →</Link>
+      </header>
       {failed && <p role="alert" className="text-sm text-danger">Couldn't load your history. Reload to try again.</p>}
       {!history && !failed && <p role="status" className="text-sm text-muted">Loading your debates…</p>}
       {history && <StatsSummary stats={statsFrom(history)} />}
       {history && history.totalEntries > PAGE && (
-        <p className="text-[11px] text-muted">Completed, score and time figures cover your latest {PAGE} debates.</p>
+        <p className="text-label text-muted">Completed, score and time figures cover your latest {PAGE} debates.</p>
       )}
       <div className="grid items-start gap-5 tab:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
         <CreateRoomCard onCreate={create} />

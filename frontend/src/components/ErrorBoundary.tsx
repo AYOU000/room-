@@ -39,7 +39,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
         aria-labelledby="error-heading"
         className="mx-auto max-w-150 py-14 text-center sm:py-20"
       >
-        <p className="text-[11px] font-bold tracking-[0.8px] text-faint">SOMETHING WENT WRONG</p>
+        <p className="text-label font-bold tracking-[0.8px] text-faint">SOMETHING WENT WRONG</p>
         <h1
           id="error-heading"
           className="mt-3 font-display text-[clamp(28px,4vw,40px)] font-bold tracking-[-1.5px]"
