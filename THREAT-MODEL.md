@@ -1,6 +1,6 @@
 # Room threat model
 
-Member 5 baseline • 6 November 2026 • SRS v1.0 and TEAM v1.0 (25 October 2026).
+Member 5 • ROOM SRS v1.1 • See [test evidence](SECURITY-TEST-REPORT.md) for scope and limitations.
 
 ## Assets and boundaries
 
@@ -10,30 +10,30 @@ Boundaries: browser → HTTPS/API; browser → WSS/LiveKit; verified media → M
 
 | Threat | Required defense | Owner | Current evidence / remaining work |
 | --- | --- | --- | --- |
-| Account takeover / enumeration | Argon2id ≥19 MiB, t=2, p=1; generic login failure; IP and account backoff | 1, review 5 | Shared strict schema and IP limiter tested; account endpoints absent |
-| Access-token forgery / refresh replay | Verify algorithm, signature, issuer, audience, expiry; atomic refresh-family rotation/revocation | 1, review 5 | No identity implementation to review; release blocker |
-| Cross-room access / identity substitution | Authenticate, authorize active membership/consent, derive grant identity on server | 2 with 1 | Default media path fails closed; injected authorizer denial and identity binding tested; real membership absent |
-| Camera/screen/data escalation | Short-lived room-scoped microphone-only grants; close active media on finish | 2 with 5 | Grant restrictions and 5-minute TTL tested; actual terminal shutdown awaits state machine |
-| XSS / localStorage poisoning | Strict parsing; React text; CSP; validate cache owner/state/expiry before rendering | 3 with 5 | No raw HTML API errors; CSP shipped; cache feature absent |
-| SQL injection / mass assignment | Strict unknown-field rejection; bound SQL/Prisma; DB constraints | 1,2 with 5 | Attack strings/extra fields rejected on token route; database query paths absent |
-| CSRF / hostile browser origin | Exact Origin allowlist; synchronizer token bound to refresh session; protected cookies | 1 with 5 | CORS/Origin and CSRF helper tested; no cookie endpoint exists yet |
-| WebSocket abuse / replay | Origin+auth on upgrade; 16 KiB frames; per-connection limits; sequence/dedup/membership | 2 with 5 | Bounded frame parser tested; no WS server yet |
-| Transcript leakage / forged official input | No audio/transcript logs, SQL, disk queues or volumes; bounded memory; browser cleanup and cross-tab expiry | 3,4 with 5 | API log redaction tested; no transcript implementation to certify |
-| Prompt injection / fabricated citations | Delimit untrusted text; no model tools/DB write; strict scores/IDs; cite only retrieved evidence | 4 with 5 | Architecture review only; no AI provider/adapter exists |
-| SSRF / unsafe retrieval | Approved provider only; HTTPS allowlist; reject private/link-local/loopback; DNS and redirect revalidation; egress firewall | 4 with 5 | No arbitrary URL fetch endpoint added; feature and network enforcement pending |
-| Exposed keys / supply-chain compromise | Server-only secrets; frozen lockfiles/digest pins; isolated fresh installs; scans; rotate previous keys | 5, operators | Current branch source scans and npm audits pass; historical key rotation unverified |
-| DoS / proxy spoofing | Bounded bodies/counters, trusted individual proxy IP, timeouts, safe 429 | 5, feature owners | 16 KiB JSON and limiter/spoof tests pass; account/login-specific policies pending |
-| Backup / operator exposure | Least-privilege API DB role; encrypted restricted backups; exclude transient data; tested restore | 5 with 1 | Synthetic restore and role assertions pass; production encryption/retention remain deployment decisions |
+| Account takeover / enumeration | Argon2id ≥19 MiB, t=2, p=1; generic login failure; IP and account backoff | 1, review 5 | Argon2id cost verified. Account throttling can also lock out a legitimate user. |
+| Access-token forgery / refresh replay | Verify algorithm, signature, issuer, audience, expiry; atomic refresh-family rotation/revocation | 1, review 5 | Exact access and refresh expiry tests, rotation, replay and logout checks pass. |
+| Cross-room access / identity substitution | Authenticate, authorize active membership/consent, derive grant identity on server | 2 with 1 | Live join race and outsider requests checked against migrated PostgreSQL. |
+| Camera/screen/data escalation | Short-lived room-scoped microphone-only grants; close active media on finish | 2 with 5 | Scoped grants and finish handling tested. Physical track rejection still needs two networks. |
+| XSS / localStorage poisoning | Strict parsing; React text; CSP; validate cache owner/state/expiry before rendering | 3 with 5 | Cache validation and text rendering tested. Chromium removed poisoned state on startup. |
+| SQL injection / mass assignment | Strict unknown-field rejection; bound SQL/Prisma; DB constraints | 1,2 with 5 | Bound Prisma queries and unknown fields tested with synthetic registrations and rooms. |
+| CSRF / hostile browser origin | Exact Origin allowlist; double-submit CSRF token; protected cookies | 1 with 5 | Strict cookies, matching CSRF cookie/header and allowed Origin checked at refresh. |
+| WebSocket abuse / replay | Origin+auth on upgrade; 16 KiB frames; per-connection limits; sequence/dedup/membership | 2 with 5 | Event subscription, membership, invalid frames and hostile Origin tested. |
+| Transcript leakage / forged official input | No audio/transcript logs, SQL, disk queues or volumes; bounded memory; browser cleanup and cross-tab expiry | 3,4 with 5 | Transient buffer tests and SQL, WAL and browser marker checks pass with synthetic data. |
+| Prompt injection / fabricated citations | Delimit untrusted text; no model tools/DB write; strict scores/IDs; cite only retrieved evidence | 4 with 5 | Schema, invented citation and untrusted input tests use fixtures. Live quality remains open. |
+| SSRF / unsafe retrieval | Approved provider only; HTTPS allowlist; reject private/link-local/loopback; DNS and redirect revalidation; egress firewall | 4 with 5 | Reviewed provider endpoints and approved source list. Provider-side redirect and DNS controls require separate assurance. |
+| Exposed keys / supply-chain compromise | Server-only secrets; frozen lockfiles/digest pins; isolated fresh installs; scans; rotate previous keys | 5, operators | Dependency fixes and source scans pass. Historical rotation remains with the operator. |
+| DoS / proxy spoofing | Bounded bodies/counters, trusted individual proxy IP, timeouts, safe 429 | 5, feature owners | Login and room caps tested. Shared IP polling limits constrain burst traffic. |
+| Backup / operator exposure | Least-privilege API DB role; encrypted restricted backups; exclude transient data; tested restore | 5 with 1 | Restore and privilege assertions pass. Off-host encryption and retention require operator review. |
 
 ## Design decisions and limits
 
 - Only one API instance is supported by the in-memory limiter. Scaling requires an atomic shared store. Counter resets during restart are not account/session revocation.
 - `ENABLE_DEV_MEDIA_TOKENS=false` is the default. Explicit local demo mode has no membership or two-person guarantee; production rejects the flag entirely.
-- The `authorizeMedia` integration point is not authentication. Members 1/2 must verify tokens, account/session membership, consent and state before returning a room/identity. Tests using a stub do not establish real access-control completion.
-- The transcription profile is an isolated CPU runtime scaffold. It has no project-owned LiveKit adapter or reviewed model/dependency bundle. It must not be represented as functioning transcription.
+- Session routes check the authenticated user and server state. The legacy demo authorizer is separate.
+- The project adapter consumes authenticated tracks. Keep inference private and verify model and dependency provenance before real speech.
 - Browser storage deletion cannot be guaranteed while a browser is closed/offline. Reconcile and purge before rendering on next startup; disclose the external provider's separate retention policy.
-- Auth, rooms, history, transcript, AI and public deployment remain blocked release gates. Member 5 security coordination does not transfer feature ownership.
+- Public deployment requires the remaining gates in the findings register.
 
 ## Folder-layout constraint
 
-Main's original tracked Windows dependencies are retained unchanged. They are excluded from container contexts, source scans and disposable CI copies; fresh locked installs are the tested runtime dependency source. check-layout.py rejects new source folders, removed main paths or changes under the baseline dependency directory. Native npm ci should run in a disposable copy, not rewrite that tracked baseline. CI is backend/scripts/ci.sh; no hosted workflow directory is added.
+Tracked Windows dependencies stay unchanged. CI excludes them from installs and uses lockfiles. The layout check permits migrations, evidence and the GitHub Actions workflow.

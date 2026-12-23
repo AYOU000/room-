@@ -7,19 +7,15 @@ COPY package.json package-lock.json ./
 RUN --mount=type=secret,id=proxy_ca \
     if [ -f /run/secrets/proxy_ca ]; then export NODE_EXTRA_CA_CERTS=/run/secrets/proxy_ca; fi; \
     npm ci --strict-ssl=true --no-audit --no-fund
-COPY prisma ./prisma
-COPY tsconfig.json ./
-COPY src ./src
-RUN npm run db:generate && npm run build
+# One build step avoids duplicating node_modules on VFS-based runners.
+RUN --mount=type=bind,target=/source \
+    cp -R /source/prisma /source/scripts /source/src /source/tsconfig.json . && \
+    npm run db:generate && npm run build && rm -rf src tsconfig.json
 
 FROM base
 ENV NODE_ENV=production PORT=4000
 WORKDIR /app
-COPY --from=build --chown=node:node /app/node_modules ./node_modules
-COPY --from=build --chown=node:node /app/dist ./dist
-COPY --chown=node:node package.json package-lock.json ./
-COPY --chown=node:node prisma ./prisma
-COPY --chown=node:node scripts ./scripts
+COPY --from=build --chown=node:node /app/ ./
 USER node
 EXPOSE 4000
 CMD ["node", "dist/index.js"]

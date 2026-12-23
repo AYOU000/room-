@@ -1,8 +1,8 @@
 # Room
 
-Room uses React/TypeScript/Vite, Express, PostgreSQL and LiveKit. This branch delivers Member 5's shared security and deployment baseline for **SRS v1.0** and **TEAM v1.0** (25 October 2026). Accounts, room/session state, transcription and AI features remain assigned to Members 1–4; see [security controls](SECURITY-CONTROLS.md) and [acceptance evidence](SECURITY-TEST-REPORT.md).
+ROOM is a private two-person audio debate app built with React, Express, PostgreSQL and LiveKit. See the [Member 5 verification report](SECURITY-TEST-REPORT.md) for SRS v1.1 results and remaining release gates.
 
-All folders and existing tracked paths from `main` are retained. Security helpers are flat files in `backend/src`, scripts/tests are in `backend/scripts`, deployment additions are files in `infra`, and documentation is at repository root. Main's tracked Windows `backend/node_modules` is preserved unchanged and excluded from Docker contexts and disposable CI installs. No `.github`, `docs`, root `scripts`, `backend/tests` or `backend/src/security` directories are added.
+The repository retains legacy tracked Windows dependencies. Use Docker or the disposable CI runner for fresh Linux installs.
 
 ## Local deployment
 
@@ -17,11 +17,11 @@ docker compose exec -T -e SMOKE_LIVEKIT_URL=http://livekit:7880 backend node scr
 python3 backend/scripts/privacy-log-smoke.py
 ```
 
-Open `http://localhost:8080`. The generator creates ignored random local credentials and refuses to overwrite existing configuration. The default media-token route fails closed until Members 1/2 integrate verified authentication and session membership. For an explicitly insecure, loopback-only prototype demonstration, see [operations](OPERATIONS.md); production rejects development tokens.
+Open `http://localhost:8080`. Register two synthetic accounts in separate profiles. The authenticated session route issues media grants. The legacy token demo stays disabled. The default stack excludes ASR and external scoring. See [operations](OPERATIONS.md) for additional services.
 
 Service order is PostgreSQL health → verified Prisma migrations → API health → frontend/reverse proxy, with healthy LiveKit required by the API. PostgreSQL and optional ASR are private. Use `docker compose down` to stop services while retaining database data. Do not delete volumes to resolve configuration or migration problems.
 
-## CI without changing folders
+## Continuous integration
 
 ```bash
 bash backend/scripts/ci.sh checks
@@ -29,7 +29,7 @@ bash backend/scripts/ci.sh checks
 bash backend/scripts/ci.sh integration
 ```
 
-The runner-neutral script checks the layout, scans source for secrets, verifies Gitleaks, installs locked dependencies in a disposable copy, type-checks source/tests, runs security and feature tests, builds both applications and runs dependency audits. Integration mode additionally runs Compose health/migrations, proxy/media/log checks and a synthetic backup/restore. Connect this command to your existing runner; no hosted workflow or hosted run is claimed. Override ports/subnet together when running alongside another stack; see the runbook.
+[GitHub Actions](.github/workflows/room.yml) invokes integration mode on pushes and pull requests. It checks layout, source secrets, Gitleaks, fresh dependency installs, types, both test suites, builds and audits. Integration adds real PostgreSQL privacy checks, clean Compose startup, proxy and media checks, backup restoration and authenticated access tests.
 
 ## Member 5 deliverables
 
@@ -38,4 +38,4 @@ The runner-neutral script checks the layout, scans source for secrets, verifies 
 - [Operations, HTTPS/WSS, TURN, backups and incidents](OPERATIONS.md).
 - [Security/acceptance test report](SECURITY-TEST-REPORT.md), [machine-readable evidence](security-evidence.json), [implementation report](report.md).
 
-Real HTTPS certificates, cross-network browser audio, ASR/model/provider integration, complete transcript deletion and load/accessibility targets require separate evidence. A healthy local stack and common-control tests do not certify the complete SRS user journey.
+Public TLS, separate-network audio, approved models and providers, full browser coverage and sustained media capacity still need deployment evidence.

@@ -21,7 +21,7 @@ function Topbar() {
   const session = useAuthSession();
 
   return (
-    <header className="flex h-17 items-center justify-between border-b border-line sm:h-20.5">
+    <header className="flex h-17 flex-wrap items-center justify-between border-b border-line sm:h-20.5">
       <Link
         to="/"
         aria-label="Room home"
@@ -33,7 +33,7 @@ function Topbar() {
         <span>room</span>
       </Link>
 
-      <p role="status" className="flex items-center gap-1.5 text-[10px] text-muted sm:gap-2.25 sm:text-xs">
+      <p role="status" className="order-last flex w-full items-center justify-center min-[460px]:order-none min-[460px]:w-auto gap-1.5 text-[10px] text-muted sm:gap-2.25 sm:text-xs">
         <StatusDot tone={apiStatusTone[status]} />
         {statusLabel[status]}
       </p>
@@ -58,7 +58,7 @@ function Topbar() {
                 {getInitials(session.displayName, session.email)}
               </span>
             )}
-            <span className="max-w-24 truncate">{session.displayName || "Account"}</span>
+            <span className="max-w-14 truncate min-[460px]:max-w-24">{session.displayName || "Account"}</span>
           </Link>
         ) : (
           <Link

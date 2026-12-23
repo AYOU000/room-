@@ -1,4 +1,21 @@
 # Findings and release register
+## SRS v1.1 review on 51c4661 plus Member 5 changes
+
+| Finding | Severity and owner | Remediation and retest |
+|---|---|---|
+| M5-17 • GHSA-p4f5-76q4-ffq7 | Critical • M5/M3 | Replaced affected Vite versions in both locks. Audits returned zero findings. Builds and tests passed. |
+| M5-18 • GHSA-wp8c-jm64-5g84 | High • M5/M3 | Updated frontend parse5. Clean install, audit and UI tests passed. |
+| M5-19 • Failed row details in PostgreSQL logs | High privacy risk • M5/M1 | Set terse errors, suppress statements and parameter details. Repeated controlled constraint failure. No failed-row detail or SQL statement in the test log. |
+| M5-20 • Database health passed without an application role | High availability impact • M5 | A 0700 checkout blocked the init script. Generator now sets 0755 only on that non-secret file. Health requires application-role TCP login. Fresh volume, 12 migrations, registration and restore passed. |
+| M5-21 • Empty local issuer and audience | Medium • M5/M1 | Explicit Compose defaults and service fallback. Verified claims, validity before expiry and rejection at both expiry boundaries. |
+| M5-22 • Integration coverage | Medium • M5 | Permitted the existing evidence directory and workflow, added frontend tests and database and stack checks. Local components passed. Hosted execution remains pending. |
+| M5-23 • Duplicate proxy headers and narrow-screen overflow | Low • M5/M3 | Removed duplicate shared headers and wrapped the top bar. The proxy assertions and 360px keyboard flow passed. |
+| M5-24 • Rootless container media | Release blocker • M2/M5 | LiveKit health and management passed, but WebRTC negotiation failed. Native loopback passed 18 checks. Retest the deployment with reachable ICE candidates and TURN on separate networks. |
+
+M5-15 remains open for public media, named browser coverage and the optional model deployment. Local Compose and restore now pass. M5-16 remains open. The model bundle verifier and server-only provider settings do not establish consent, licensing, region, training or retention terms. M4 and the operator must document these before live use. M5-12 through M5-14 still need a team decision. No historical credential revocation is inferred from scanning current files.
+
+## Historical findings and prior status
+
 
 Member 5 • 6 November 2026 • main baseline `2d25d68`. Priorities below are SRS implementation/release triage, not independent exploit severity or CVSS claims. All tests use synthetic inputs; no credential values are retained.
 

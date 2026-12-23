@@ -1,6 +1,6 @@
 # Operations and incident runbook
 
-Member 5 • 6 November 2026 • SRS/TEAM v1.0. Core deployment is validated with synthetic data; full application release remains gated by SECURITY-TEST-REPORT.md.
+Member 5 • SRS v1.1. See [current test results](SECURITY-TEST-REPORT.md) before deployment.
 
 ## Clean start
 
@@ -19,15 +19,19 @@ The generator refuses existing configuration and creates random, ignored `.env` 
 
 Service order: PostgreSQL healthy → one-shot Prisma migration successful → API healthy → static frontend/reverse proxy. API also waits for LiveKit health. Migrations use the administrative DB identity; application operations use a non-superuser/no-role-create/no-database-create identity. The bootstrap SQL grants present and future table/sequence privileges and runs once on a fresh volume. `/health` reports process liveness, not ASR/LLM product readiness.
 
-Open `http://localhost:8080`. Default token issuance returns a safe 503 until Members 1/2 supply verified account/session membership through createApp's authorizer. An intentionally insecure local audio demo requires ENABLE_DEV_MEDIA_TOKENS=true and NODE_ENV=development, then backend recreation; it has no identity, capacity, consent or private-room guarantee. It is forbidden in production. Keep it disabled for smoke tests.
+Open `http://localhost:8080`. Use authenticated session media tokens. Leave ENABLE_DEV_MEDIA_TOKENS=false. The legacy endpoint returns 503 in the default configuration.
 
-Core service state is persistent only in the approved PostgreSQL metadata volume. Stop with `docker compose down`; do not add `-v` for a real deployment. Existing volumes are never replaced automatically by the supplied scripts.
+Core service state is persistent only in the approved PostgreSQL metadata volume. Stop with `docker compose down`; do not add `-v` for a real deployment. Use a dedicated test project for synthetic CI volumes.
+
+### Failed database initialization
+
+The generator makes the non-secret init script readable by the container service account. Keep credentials at mode 0600. If PostgreSQL fails its application-role login check, inspect the initialization log for permission errors and check the role and database against the deployed secrets. A partially initialized volume skips first-boot scripts on restart. Preserve it, take an administrator backup and have the database owner reconcile the missing role and grants before retrying. Never run the role creation script blindly against an existing role.
 
 ## Preserve main's folder layout
 
-All original paths, including tracked Windows backend dependencies, stay in Git unchanged. Docker contexts exclude node_modules, local configuration, logs and generated output. Run `bash backend/scripts/ci.sh checks`: dependencies and builds live in a disposable copy. Avoid npm ci directly in the source checkout when preserving the tracked baseline. The CI script can be called by any runner; no hosted workflow is installed or claimed.
+Use `bash backend/scripts/ci.sh checks` for a disposable locked install that preserves tracked Windows dependencies. The hosted workflow runs the integration mode.
 
-For a disposable runner with Docker and no existing Room data, `bash backend/scripts/ci.sh integration` adds clean startup, migrations, proxy/media/privacy checks and synthetic backup restoration. It preserves database volumes during cleanup. It must not target production or real speech. For parallel stacks set COMPOSE_PROJECT_NAME plus WEB_PORT, LIVEKIT_HTTP_PORT/TCP_PORT/UDP_PORT, EDGE_SUBNET and matching FRONTEND_PROXY_IP. SMOKE_BASE_URL and SMOKE_LIVEKIT_URL must point to the corresponding local test ports. Integration does not certify cross-network browser audio or other owners' missing features.
+On an isolated runner use `bash backend/scripts/ci.sh integration`. It generates a unique Compose project and removes its synthetic volumes on exit. Leave the default ports free. For a manual parallel deployment change the project, ports, EDGE_SUBNET, FRONTEND_PROXY_IP, TLS_PROXY_IP, ALLOWED_ORIGINS and LIVEKIT_PUBLIC_URL together. Match SMOKE_BASE_URL, SMOKE_LIVEKIT_URL, UI_BASE and ATTACK_ORIGIN to the test stack. Update the nginx trusted TLS proxy address if changing its subnet.
 
 ## Managed-cloud networking
 
@@ -46,7 +50,7 @@ Login and registration are mounted only when `AUTH_JWT_SECRET` has at least 32 c
 
 ## Attack checks
 
-Against a freshly started disposable stack: `SMOKE_BASE_URL=http://127.0.0.1:8080 node backend/scripts/attack-suite.mjs`. Set `INSPECT_CMD` to a command that prints service logs and a database dump to check that seeded markers are absent.
+On a disposable stack with native dependencies installed, run `bash backend/scripts/verify-stack.sh` for synthetic accounts, throttling, log and dump checks. Run `python3 backend/scripts/privacy-db.py` for an isolated PostgreSQL volume test. It inspects a synthetic dump and data files in memory. PostgreSQL uses terse errors and suppresses SQL error statements and bind details. Keep log access restricted.
 
 ## HTTPS/WSS, ICE and TURN
 
@@ -54,15 +58,17 @@ Outside development loopback use NODE_ENV=production, exact HTTPS ALLOWED_ORIGIN
 
 Default host publications are loopback web 8080, LiveKit signaling TCP 7880, RTC TCP 7881 and UDP 7882. PostgreSQL, API and ASR have no published host port. Keep raw 7880 signaling loopback-only behind TLS. For remote ICE, configure the advertised/public media address and use_external_ip in the ignored runtime LiveKit file, review NAT/firewall rules, and deliberately select MEDIA_BIND_IP. Open only reviewed HTTPS/ACME/media ports.
 
+For parallel media tests the advertised LiveKit RTC ports must match the reachable host ports. Changing only a Docker port mapping does not update ICE candidates. Verify the active pair from the browser on each network. A passing management request is insufficient. See M5-24 in SECURITY-FINDINGS.md.
+
 Member 2/operator must test two browsers on different networks. Restricted networks need TURN: add the `turn:` block from `infra/livekit/livekit.production.example.yaml` to `.local/livekit.yaml`, provide a certificate, and start with `docker compose -f docker-compose.yml -f infra/docker-compose.turn.yml --profile production up -d` (set `TURN_CERT_DIR` and `MEDIA_BIND_IP`). TURN is not enabled by default. No browser audio/latency assertion follows from a successful LiveKit management API check.
 
 Frontend proxy IP and API trust are configured together by FRONTEND_PROXY_IP within EDGE_SUBNET. nginx overwrites forwarding headers. Behind Caddy, nginx accepts the client address only from Caddy's fixed address (`TLS_PROXY_IP`, default 172.30.50.11; change `frontend/nginx.conf` too if you move the subnet), so rate limits apply per client rather than to the proxy. Do not trust arbitrary forwarded chains; test shared-NAT fairness. Multiple API replicas require shared atomic rate counters.
 
 ## Transcription and provider gates
 
-The optional `transcription` profile uses `infra/WhisperLiveKit.Dockerfile`: Python 3.12, FFmpeg, WhisperLiveKit 0.2.26 and faster-whisper. It is a private CPU runtime scaffold, not a Node package or a completed LiveKit bridge. Pre-provision a reviewed model at ASR_MODEL_DIR/model with verified hashes; runtime is offline/private with telemetry disabled, no audio/transcript volume, memory-backed scratch and no container logs.
+The optional transcription profile uses private WhisperLiveKit 0.2.26, Python 3.12, FFmpeg and faster-whisper. Verify the candidate Tiny English bundle with `bash backend/scripts/verify-whisper-model.sh .local/models/model`. Set WHISPERLIVEKIT_URL=ws://transcription:8000 and start with `docker compose --profile transcription up -d --build --wait`. Check ASR health and the authenticated capture path before use. The model mount is read-only, scratch space is memory-backed and transcription logging is disabled. Review model provenance, dependency locks and retention before processing participant speech.
 
-Member 4 still owns the authenticated per-track LiveKit→ASR adapter, its health/auth contract, full inference dependency/model lock, resource sizing and upstream disk/telemetry review. The optional profile was not built/run and must not process private speech until those gates close. Add the actual adapter to the private ASR network after owner integration; do not expose an unauthenticated ASR UI or internal callback.
+Member 4 owns the per-track adapter. Member 5 requires verification of the model source, inference dependencies, resource sizing and disk and telemetry behavior before release. Keep ASR interfaces and internal callbacks private.
 
 LLM/retrieval keys are server-only. Before real text is sent, approve provider, region, retention/training policy, language, model version and cost ceiling. Official transcripts stay bounded in server memory; never reconstruct scoring from a browser cache. SEC-07 policies and tests remain with Member 4's real implementation.
 
