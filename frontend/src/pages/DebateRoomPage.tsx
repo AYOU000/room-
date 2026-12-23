@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Link, useParams, useSearchParams } from "react-router";
+import { Link, Navigate, useParams, useSearchParams } from "react-router";
 import { Kicker } from "../components/Kicker";
 import { StatusDot } from "../components/StatusDot";
 import { DebateEnded } from "../features/debate-room/DebateEnded";
@@ -93,6 +93,9 @@ function LiveRoom({ auth, roomId }: { auth: AuthSession; roomId: string }) {
   const topic = room.room.title;
   if (state === "cancelled") return <RoomMessage title="This debate was cancelled." />;
   if (state === "waiting") return <RoomMessage title="The debate hasn't started yet." link={`/lobby?room=${room.room.id}`} linkText="Back to the lobby" />;
+  if (state === "ended" && room.session.evaluationStatus === "completed") {
+    return <Navigate replace to={`/sessions/${encodeURIComponent(room.session.id)}/result`} />;
+  }
   if (state === "finishing" || state === "ended") {
     return (
       <div className="grid gap-4 pt-8">
