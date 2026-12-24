@@ -1,5 +1,7 @@
 # Member 5 verification • ROOM SRS v1.1
 
+See [Member 5 integration results](MEMBER-5-INTEGRATION.md) for the merged build and [private laptop setup](TWO-LAPTOP-TEST.md) for the rehearsal. Earlier test counts are historical.
+
 **Local core verified. Release remains blocked.** Scope follows TEAM p. 6 and the acceptance conditions on SRS pp. 10–12 and 27. All inputs were synthetic. The following results supersede the earlier v1.0 baseline for this working tree.
 
 ## Build and environment

@@ -133,19 +133,19 @@ export function MicCheckPanel() {
       aria-labelledby={headingId}
       className="rounded-[10px] border border-line bg-card p-5 sm:p-7.5"
     >
-      <div className="flex items-start justify-between gap-4">
+      <div className="flex flex-col items-start justify-between gap-3 sm:flex-row sm:gap-4">
         <div>
-          <h3
+          <h2
             id={headingId}
             className="font-display text-[18px] font-bold tracking-[-0.5px]"
           >
             Microphone check
-          </h3>
-          <p className="mt-1.5 text-[11px] text-muted">
+          </h2>
+          <p className="mt-1.5 text-label text-muted">
             Allow microphone access and speak a short sentence to confirm the level meter moves.
           </p>
         </div>
-        <p role="status" className="flex items-center gap-2 text-[11px] text-muted whitespace-nowrap">
+        <p role="status" className="flex min-w-0 items-center gap-2 text-label font-bold text-muted sm:max-w-56 sm:shrink-0">
           <StatusDot tone={statusTone(status)} />
           {statusLabel[status]}
         </p>
@@ -160,7 +160,7 @@ export function MicCheckPanel() {
       )}
 
       {status === "requesting" && (
-        <p className="mt-5 text-[12px] text-muted">
+        <p className="mt-5 text-label text-muted">
           Check the top of your browser window — a permission prompt should appear.
         </p>
       )}
@@ -168,7 +168,7 @@ export function MicCheckPanel() {
       {status === "granted" && (
         <div className="mt-5 grid gap-5">
           <div>
-            <p className="text-[11px] font-bold text-[#55574f]">Input level</p>
+            <p className="text-label font-bold text-muted">Input level</p>
             <div
               role="meter"
               aria-label="Microphone input level"
@@ -182,13 +182,13 @@ export function MicCheckPanel() {
                 style={{ width: `${meterPercent}%` }}
               />
             </div>
-            <p className="mt-1.5 text-[11px] text-muted">
+            <p className="mt-1.5 text-label text-muted">
               Say a short sentence. The bar should fill as you speak.
             </p>
           </div>
 
           <div className="grid gap-1.5">
-            <label htmlFor={selectId} className="text-[11px] font-bold text-[#55574f]">
+            <label htmlFor={selectId} className="text-label font-bold text-muted">
               Microphone
             </label>
             <select
@@ -209,7 +209,7 @@ export function MicCheckPanel() {
               )}
             </select>
             {devices.length === 1 && (
-              <p className="text-[11px] text-muted">Only one input is available on this device.</p>
+              <p className="text-label text-muted">Only one input is available on this device.</p>
             )}
           </div>
         </div>
@@ -217,8 +217,8 @@ export function MicCheckPanel() {
 
       {status === "denied" && (
         <div role="alert" className="mt-5 rounded-[7px] border border-danger-line bg-danger-bg p-4">
-          <p className="text-[12px] font-bold text-danger">Permission denied</p>
-          <p className="mt-1.5 text-[12px] leading-[1.7] text-[#6e3a32]">
+          <p className="text-label font-bold text-danger">Permission denied</p>
+          <p className="mt-1.5 text-label leading-[1.7] text-danger">
             Open your browser's site settings (lock or sliders icon next to the address bar), allow the
             microphone for this site, then try again. The debate can't start without it.
           </p>
@@ -232,8 +232,8 @@ export function MicCheckPanel() {
 
       {status === "error" && (
         <div role="alert" className="mt-5 rounded-[7px] border border-danger-line bg-danger-bg p-4">
-          <p className="text-[12px] font-bold text-danger">Microphone unavailable</p>
-          <p className="mt-1.5 text-[12px] leading-[1.7] text-[#6e3a32]">
+          <p className="text-label font-bold text-danger">Microphone unavailable</p>
+          <p className="mt-1.5 text-label leading-[1.7] text-danger">
             {errorMessage || "Another app may be using the microphone, or no input is connected."}
           </p>
           <div className="mt-4">
@@ -245,7 +245,7 @@ export function MicCheckPanel() {
       )}
 
       {status === "unsupported" && (
-        <p role="alert" className="mt-5 text-[12px] leading-[1.7] text-danger">
+        <p role="alert" className="mt-5 text-label leading-[1.7] text-danger">
           This browser cannot access the microphone. Switch to a current desktop Chrome, Firefox or Safari.
         </p>
       )}

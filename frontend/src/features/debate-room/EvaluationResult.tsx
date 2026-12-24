@@ -22,11 +22,11 @@ const messages = { pending: 'Evaluation pending.', processing: 'Evaluating the d
 export function EvaluationPage() {
   const { sessionId } = useParams();
   const auth = useAuthSession();
-  return <main className="mx-auto max-w-3xl space-y-4 py-10">
-    <h1 className="text-3xl font-bold">Debate result</h1>
+  return <div className="mx-auto max-w-5xl space-y-5 py-9 [overflow-wrap:anywhere] sm:py-14">
+    <h1 className="page-title">Debate result</h1>
     {auth && sessionId ? <MemberResult key={auth.userId + '/' + sessionId} auth={auth} sessionId={sessionId}/> :
-      <p role="status">Sign in to view your result.</p>}
-  </main>;
+      <p role="status" className="room-notice">Sign in to view your result.</p>}
+  </div>;
 }
 function MemberResult({ auth, sessionId }: { auth: AuthSession; sessionId: string }) {
   const [result, setResult] = useState<Result | null>(null);
@@ -74,33 +74,59 @@ function MemberResult({ auth, sessionId }: { auth: AuthSession; sessionId: strin
     window.addEventListener('online', refresh);
     return () => { controller.abort(); clearTimeout(timer); window.removeEventListener('online', refresh); };
   }, [auth.accessToken, sessionId]);
-  if (error) return <p role="alert">{error}</p>;
-  if (!result) return <p role="status">Loading result…</p>;
-  if (history) return <><p>Archived evaluation · historical source provenance may be unavailable.</p><ResultView result={history}/></>;
+  if (error) return <p role="alert" className="room-error">{error}</p>;
+  if (!result) return <p role="status" className="room-notice">Loading result…</p>;
+  if (history) return <><p className="room-notice">Archived evaluation · historical source provenance may be unavailable.</p><ResultView result={history}/></>;
   return <>
-    <p>{result.assessmentNotice}</p>
-    {result.status !== 'completed' ? <p role="status">{messages[result.status]}</p> : <>
-      {result.participantResults[0].total === result.participantResults[1].total && <p>Tied totals</p>}
-      {result.participantResults.map(row => <section key={row.participantId} className="rounded border p-4">
-        <h2 className="font-bold">{row.participantId === auth.userId ? 'You' : 'Opponent'} · {row.total}/100</h2>
-        <dl>{(Object.keys(labels) as (keyof typeof labels)[]).map(key => <div key={key} className="flex gap-2"><dt>{labels[key]}</dt><dd>{row[key]}/25</dd></div>)}</dl>
-        <p>{row.feedback}</p>
-      </section>)}
-      <p>Model {result.modelId} · Rubric {result.rubricVersion} · <time dateTime={result.evaluatedAt}>{new Date(result.evaluatedAt).toLocaleString()}</time></p>
+    <aside className="room-notice" aria-label="Assessment limitations">{result.assessmentNotice}</aside>
+    {result.status !== 'completed' ? <p role="status" className={result.status === 'failed' ? 'room-error' : 'panel font-bold'}>
+      {messages[result.status]}
+    </p> : <>
+      {result.participantResults[0].total === result.participantResults[1].total &&
+        <p className="w-fit rounded-full bg-ink px-4 py-1.5 text-sm font-bold text-accent">Tied totals</p>}
+      <div className="grid gap-5 md:grid-cols-2">
+        {result.participantResults.map(row => {
+          const isYou = row.participantId === auth.userId;
+          return <section key={row.participantId} className="panel">
+            <h2 className={`rounded-lg px-4 py-4 font-display text-[clamp(20px,3vw,30px)] font-bold tracking-tight tabular-nums ${isYou ? 'bg-ink text-accent' : 'bg-sand text-ink'}`}>
+              {isYou ? 'You' : 'Opponent'} · {row.total}/100
+            </h2>
+            <dl className="my-6 grid gap-4">
+              {(Object.keys(labels) as (keyof typeof labels)[]).map(key => (
+                <div key={key} className="grid grid-cols-[1fr_auto] items-baseline gap-x-2 text-sm">
+                  <dt className="font-bold">{labels[key]}</dt>
+                  <dd className="contents">
+                    <span className="font-medium text-muted tabular-nums">{row[key]}/25</span>
+                    <span aria-hidden="true" className="score-track col-span-2">
+                      <span className={`block h-full rounded-full ${isYou ? 'bg-olive' : 'bg-comparison'}`}
+                        style={{ width: `${(row[key] * 100) / 25}%` }} />
+                    </span>
+                  </dd>
+                </div>
+              ))}
+            </dl>
+            <h3 className="border-t border-line pt-5 text-sm font-bold">AI feedback</h3>
+            <p className="mt-2 text-[15px] leading-relaxed whitespace-pre-wrap text-muted">{row.feedback}</p>
+          </section>;
+        })}
+      </div>
+      <p className="text-sm leading-relaxed text-muted">
+        Model {result.modelId} · Rubric {result.rubricVersion} · <time dateTime={result.evaluatedAt}>{new Date(result.evaluatedAt).toLocaleString()}</time>
+      </p>
     </>}
-    {(result.evidenceVerification === 'offline' || result.evidenceVerification === 'live') ? <section aria-label="Claim checks" className="space-y-3">
-      <h2 className="font-bold">Claim checks</h2>
-      <p>{result.evidenceVerification === 'live' ? 'The example.com claim was checked against a live publisher document. Other checks use offline references.' : 'Checked against offline references.'} These findings are separate from the debate scores.</p>
-      {result.claimChecks.length === 0 && <p>No checkable claims matched the offline collection.</p>}
-      {result.claimChecks.map(claim => <article key={claim.participantId + claim.claimParaphrase} className="rounded border p-4">
-        <h3>{claim.participantId === auth.userId ? 'You' : 'Opponent'} · {claim.claimParaphrase}</h3>
-        <p><strong>{claim.verdict.replace('_', ' ')}</strong> · {claim.explanation}</p>
-        <ul>{claim.sources.map(source => <li key={source.url}>
-          <a className="underline" href={source.url} rel="noreferrer" target="_blank">{source.title}</a>
+    {(result.evidenceVerification === 'offline' || result.evidenceVerification === 'live') ? <section aria-label="Claim checks" className="panel space-y-4">
+      <h2 className="panel-title">Claim checks</h2>
+      <p className="text-sm leading-relaxed text-muted">{result.evidenceVerification === 'live' ? 'The example.com claim was checked against a live publisher document. Other checks use offline references.' : 'Checked against offline references.'} These findings are separate from the debate scores.</p>
+      {result.claimChecks.length === 0 && <p className="room-notice">No checkable claims matched the offline collection.</p>}
+      {result.claimChecks.map(claim => <article key={claim.participantId + claim.claimParaphrase} className="space-y-3 border-t border-line pt-4">
+        <h3 className="font-bold">{claim.participantId === auth.userId ? 'You' : 'Opponent'} · {claim.claimParaphrase}</h3>
+        <p className="text-sm leading-relaxed"><strong className="mr-2 inline-block rounded bg-sand px-2 py-1 capitalize">{claim.verdict.replace('_', ' ')}</strong> {claim.explanation}</p>
+        <ul className="space-y-2 text-label leading-relaxed text-muted">{claim.sources.map(source => <li key={source.url}>
+          <a className="font-bold text-ink underline underline-offset-4 hover:text-olive" href={source.url} rel="noreferrer" target="_blank">{source.title}</a>
           {' · '}{source.url}{' · accessed '}<time dateTime={source.accessedAt}>{source.accessedAt}</time>
         </li>)}</ul>
       </article>)}
-    </section> : <p>{result.evidenceVerification === 'unavailable' ? 'Evidence verification was unavailable.' :
+    </section> : <p className="room-notice">{result.evidenceVerification === 'unavailable' ? 'Evidence verification was unavailable.' :
       'Evidence verification is not yet enabled.'}</p>}
   </>;
 }

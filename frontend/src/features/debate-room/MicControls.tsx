@@ -30,9 +30,9 @@ export function MicControls({
 
   if (blocked) {
     return (
-      <div role="alert" className="rounded-[10px] border border-danger-line bg-[#fff4f1] p-5">
+      <div role="alert" className="rounded-[10px] border border-danger-line bg-danger-bg p-5">
         <strong className="text-sm text-danger">Microphone blocked</strong>
-        <p className="mt-2 text-xs leading-[1.7] text-[#6e3a32]">
+        <p className="mt-2 text-xs leading-[1.7] text-danger">
           Room can't hear you. Open your browser's site settings (the icon left of the address bar), allow the
           microphone, then try again. Your opponent sees you as muted until then.
         </p>
@@ -49,19 +49,9 @@ export function MicControls({
   }
 
   return (
-    <div className="grid gap-3 rounded-[10px] border border-[#e3e1d9] bg-card p-4 sm:grid-cols-[auto_1fr_auto] sm:items-end sm:p-5">
-      <Button
-        variant={muted ? "danger" : "accent"}
-        aria-pressed={muted}
-        onClick={onToggleMute}
-        disabled={disabled}
-        className="sm:min-w-40"
-      >
-        {muted ? "Unmute microphone" : "Mute microphone"}
-      </Button>
-
-      <div className="grid min-w-0 gap-1.5">
-        <label htmlFor={selectId} className="text-[10px] font-bold text-[#55574f]">
+    <div className="grid min-w-0 gap-3 rounded-[10px] border border-line bg-card p-4 min-[480px]:grid-cols-2 sm:p-5">
+      <div className="grid min-w-0 gap-1.5 min-[480px]:col-span-2">
+        <label htmlFor={selectId} className="text-label font-bold text-ink">
           Microphone
         </label>
         <select
@@ -78,6 +68,16 @@ export function MicControls({
           ))}
         </select>
       </div>
+
+      <Button
+        variant={muted ? "danger" : "accent"}
+        aria-pressed={muted}
+        onClick={onToggleMute}
+        disabled={disabled}
+        className="min-w-0"
+      >
+        {muted ? "Unmute microphone" : "Mute microphone"}
+      </Button>
 
       <Button variant="danger" onClick={onEnd}>
         End debate <span aria-hidden="true">×</span>

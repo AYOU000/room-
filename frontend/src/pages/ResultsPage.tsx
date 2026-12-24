@@ -43,14 +43,14 @@ function ResultsPreview({ initialScenario }: { initialScenario: ScenarioKey }) {
       <header className="flex flex-col items-start gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div className="min-w-0">
           <Kicker className="mb-3 gap-2">
-            <span aria-hidden="true" className="h-0.5 w-5.75 bg-[#8a9f3c]" />
+            <span aria-hidden="true" className="h-0.5 w-5.75 bg-olive" />
             SAMPLE SESSION / <span className="font-mono">{result.sessionId.toUpperCase()}</span>
           </Kicker>
           <h1 className="font-display text-[clamp(28px,4vw,40px)] font-bold tracking-[-2px]">
             {stateHeadline(result.state, incompleteCapture)}
             <span className="text-olive">.</span>
           </h1>
-          <p className="mt-2 text-[12px] leading-[1.6] text-muted wrap-break-word">
+          <p className="mt-2 text-label leading-[1.6] text-muted wrap-break-word">
             Topic: <span className="font-bold">"{result.topic}"</span>
             {result.state === "completed" && (
               <>
@@ -60,12 +60,12 @@ function ResultsPreview({ initialScenario }: { initialScenario: ScenarioKey }) {
             )}
           </p>
         </div>
-        <span className="rounded border border-dashed border-[#c9c9bd] px-2.5 py-1.5 text-[10px] font-bold tracking-[0.8px] text-faint">
+        <span className="rounded border border-dashed border-line px-2.5 py-1.5 text-meta font-bold tracking-[0.8px] text-faint">
           SAMPLE DATA
         </span>
       </header>
 
-      <p className="text-[12px] text-muted">This preview uses example scores and claim checks. Official evaluations are available to participants in the live lobby.</p>
+      <p className="text-label text-muted">This preview uses example scores and claim checks. Official evaluations are available to participants in the live lobby.</p>
       <ScenarioSwitcher value={scenario} onChange={setScenario} />
 
       <ResultView result={result} />

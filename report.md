@@ -1,5 +1,7 @@
 # Member 5 • Cybersecurity and DevOps
 
+See [Member 5 integration results](MEMBER-5-INTEGRATION.md) for the merged build and [private laptop setup](TWO-LAPTOP-TEST.md) for the rehearsal. Earlier test counts are historical.
+
 **Decision: hold public release.** The local core passed the functional and security checks listed in [the acceptance report](SECURITY-TEST-REPORT.md). Deployment-specific audio, provider and capacity gates remain. The evidence covers synthetic data only.
 
 ## Delivery map

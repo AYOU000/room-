@@ -1,11 +1,13 @@
 import type { AudioFrame, Room, RemoteTrack, RemoteTrackPublication } from '@livekit/rtc-node' with { 'resolution-mode': 'import' };
+import { SRS_DRAIN_LIMIT_MS } from './capture-diagnostics.js';
 import { TranscriptBuffer, type Recognition, type Segment } from './transcript-buffer.js';
-import { TranscriptionAdapter, type OpenRecognizer } from './transcription-adapter.js';
+import { TranscriptionAdapter, type OpenRecognizer, type Recognizer } from './transcription-adapter.js';
 
 const PCM_BYTES_PER_MS = 32;
 const COVERAGE_TOLERANCE_MS = 1500;
 
-type Coverage = { startMs?: number; bytes: number; lastFrameAt?: number; recognizerReady?: boolean };
+type Coverage = { startMs?: number; bytes: number; lastFrameAt?: number; recognizerReady?: boolean;
+  lastAcceptedAt?: number; maxLagMs?: number; lastFinalMs?: number };
 type TimedFrame = { frame: ReadableStreamReadResult<AudioFrame>; receivedAt: number };
 
 /** Owns the RTC and ASR resources for one active session. */
@@ -32,6 +34,9 @@ export class LiveKitTranscription {
   }
 
   get isPreparing() { return this.preparing && !this.closing; }
+  preparingFor(members: readonly string[]) {
+    return this.isPreparing && this.members.length === members.length && this.members.every(id => members.includes(id));
+  }
   get active() { return !this.closing && (this.preparing || Date.now() < this.deadlineMs); }
 
   private armDeadline() {
@@ -114,11 +119,14 @@ export class LiveKitTranscription {
               // Each fresh provider stream has a new PCM clock anchored to live RTC.
               const line = value as Recognition;
               const offset = coverage.startMs ?? 0;
+              if (line.isFinal && Number.isSafeInteger(line.endMs)) {
+                coverage.lastFinalMs = Math.max(coverage.lastFinalMs ?? 0, offset + line.endMs);
+              }
               retryMs = 1000;
               receive({ ...line, startMs: offset + line.startMs, endMs: offset + line.endMs });
               }, signal, fail);
               coverage.recognizerReady = true;
-              return recognizer;
+              return this.withEndBoundary(recognizer, coverage);
             };
             await this.adapter.consume({
               trackId, ownerIdentity: owner, source: 'microphone',
@@ -182,6 +190,35 @@ export class LiveKitTranscription {
     }
   }
 
+  // A manual end is timestamped before its database transaction commits. Keep
+  // four 20 ms frames per speaker so a short notification lag can be resolved
+  // on raw samples before recognition. Never edit ASR output or extend the end.
+  private withEndBoundary(recognizer: Recognizer, coverage: Coverage): Recognizer {
+    const tail: Uint8Array[] = [];
+    let submitted = 0;
+    const send = async (pcm: Uint8Array) => {
+      await recognizer.write(pcm);
+      submitted += pcm.byteLength;
+    };
+    return {
+      diagnostics: recognizer.diagnostics?.bind(recognizer),
+      write: async frame => {
+        tail.push(frame.slice());
+        if (tail.length > 4) await send(tail.shift()!);
+      },
+      close: async () => {
+        for (const frame of tail) {
+          const duration = this.deadlineMs - this.startedAt - (coverage.startMs ?? 0);
+          const remaining = duration * PCM_BYTES_PER_MS - submitted;
+          if (remaining <= 0) break;
+          await send(frame.subarray(0, Math.min(remaining, frame.length)));
+        }
+        tail.length = 0;
+        await recognizer.close();
+      },
+    };
+  }
+
   private async *frames(reader: ReadableStreamDefaultReader<AudioFrame>, coverage: Coverage,
     first: Promise<TimedFrame | null>) {
     let initial = true;
@@ -205,6 +242,9 @@ export class LiveKitTranscription {
       const length = Math.min(remaining, pcm.byteLength);
       if (length <= 0) return;
       coverage.bytes += length;
+      coverage.lastAcceptedAt = item.receivedAt;
+      const pcmEnd = this.startedAt + coverage.startMs + coverage.bytes / PCM_BYTES_PER_MS;
+      coverage.maxLagMs = Math.max(coverage.maxLagMs ?? 0, item.receivedAt - pcmEnd);
       if (Math.abs(coverage.startMs + coverage.bytes / PCM_BYTES_PER_MS - relative) > COVERAGE_TOLERANCE_MS) {
         this.buffer.markGap('PCM_CLOCK_GAP');
       }
@@ -212,13 +252,34 @@ export class LiveKitTranscription {
     }
   }
 
+  // A pause with no PCM compresses the recognizer's clock. When frames
+  // arrived after the cutoff, withhold scoring if a final could straddle it.
+  // Arrival jitter can cause a conservative denial. Never relabel the words.
+  private checkEndClock() {
+    const duration = this.deadlineMs - this.startedAt;
+    for (const track of this.coverage.values()) {
+      if (track.lastAcceptedAt !== undefined && track.lastAcceptedAt > this.deadlineMs &&
+          track.lastFinalMs !== undefined && track.lastFinalMs <= duration &&
+          track.lastFinalMs + (track.maxLagMs ?? 0) > duration) {
+        this.buffer.markGap('PCM_CLOCK_GAP');
+      }
+    }
+  }
+
   private finishing?: Promise<void>;
+  private drainStartedAt?: number;
+  private frozenAt?: number;
   finish(endedAt: number): Promise<void> {
     if (this.finishing) {
       if (endedAt >= this.deadlineMs) return this.finishing;
       this.deadlineMs = endedAt;
       this.schedulePurge();
-      return this.finishing.then(() => this.buffer.freeze(Math.max(0, endedAt - this.startedAt)));
+      this.finishing = this.finishing.then(() => {
+        this.checkEndClock();
+        this.buffer.freeze(Math.max(0, endedAt - this.startedAt));
+        this.frozenAt = Date.now();
+      });
+      return this.finishing;
     }
     this.closing = true;
     clearTimeout(this.deadline);
@@ -233,7 +294,12 @@ export class LiveKitTranscription {
         if (track.startMs + track.bytes / PCM_BYTES_PER_MS < duration - COVERAGE_TOLERANCE_MS) this.buffer.markGap('END_COVERAGE_GAP');
       }
     }
-    this.finishing = this.adapter.drain(Math.max(0, duration)).finally(() => this.disconnect());
+    this.drainStartedAt = Date.now();
+    this.finishing = this.adapter.drain(Math.max(0, duration)).then(() => {
+      this.checkEndClock();
+      // Measure the actual freeze, independently of RTC disposal, polling and scoring.
+      this.frozenAt = Date.now();
+    }).finally(() => this.disconnect());
     return this.finishing;
   }
 
@@ -247,7 +313,13 @@ export class LiveKitTranscription {
   }
 
   diagnostics() {
-    return {...this.buffer.diagnostics(), transport:this.adapter.diagnostics(), mutedSlots:[...this.mutedSlots].sort(),
+    const asrDrainMs = this.frozenAt === undefined || this.drainStartedAt === undefined
+      ? null : this.frozenAt - this.drainStartedAt;
+    const endToFreezeMs = this.frozenAt === undefined ? null : this.frozenAt - this.deadlineMs;
+    const withinSrsDrainLimit = endToFreezeMs === null ? null :
+      endToFreezeMs >= 0 && endToFreezeMs <= SRS_DRAIN_LIMIT_MS;
+    return {...this.buffer.diagnostics(), asrDrainMs, endToFreezeMs, withinSrsDrainLimit,
+      transport:this.adapter.diagnostics(), mutedSlots:[...this.mutedSlots].sort(),
       audio:this.members.map((member,index) => {
         const coverage = this.coverage.get(member);
         return {slot:index+1,startMs:coverage?.startMs ?? null,pcmMs:(coverage?.bytes ?? 0)/PCM_BYTES_PER_MS};

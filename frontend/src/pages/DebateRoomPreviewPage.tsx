@@ -93,9 +93,9 @@ export function DebateRoomPreviewPage() {
     <div className="grid gap-4 pt-8 pb-14 sm:pt-10 sm:pb-20">
       <ScenarioSwitcher value={scenario} onChange={changeScenario} />
 
-      <header className="flex flex-col gap-6 rounded-[10px] border border-[#e3e1d9] bg-card p-5 sm:flex-row sm:items-end sm:justify-between sm:p-7.5">
+      <header className="panel flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
         <div className="min-w-0">
-          <Kicker className="gap-2 text-[9px]">
+          <Kicker className="gap-2">
             <StatusDot tone={scenario === "you-reconnecting" ? "checking" : "live"} />
             {scenario === "you-reconnecting" ? "RECONNECTING" : "LIVE DEBATE"}
             <span aria-hidden="true">·</span>
@@ -104,7 +104,7 @@ export function DebateRoomPreviewPage() {
           <h1 className="mt-3 font-display text-[clamp(22px,3vw,32px)] leading-tight font-bold tracking-[-1px] wrap-break-word">
             {sampleTopic}
           </h1>
-          <p className="mt-2 text-[11px] text-muted">
+          <p className="mt-2 text-label text-muted">
             {sampleDurationMinutes} min · Audio only · Both microphones open
           </p>
         </div>
@@ -123,8 +123,8 @@ export function DebateRoomPreviewPage() {
       )}
 
       <div className="grid items-start gap-4 tab:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
-        <div className="grid gap-4">
-          <div className="grid grid-cols-2 gap-3">
+        <div className="grid min-w-0 gap-4">
+          <div className="grid gap-3 min-[360px]:grid-cols-2">
             <SpeakerCard participant={you} />
             <SpeakerCard
               participant={opponent}

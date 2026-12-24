@@ -17,7 +17,7 @@ function LevelBars({ active }: { active: boolean }) {
           key={delay}
           style={{ animationDelay: `${delay}ms` }}
           className={`h-full w-0.75 origin-bottom rounded-full ${
-            active ? "animate-level bg-olive" : "scale-y-25 bg-[#cfcfc4]"
+            active ? "animate-level bg-olive" : "scale-y-25 bg-line"
           }`}
         />
       ))}
@@ -40,18 +40,18 @@ export function SpeakerCard({ participant, graceLabel }: { participant: RoomPart
   return (
     <article
       aria-label={`${participant.isYou ? "You" : "Opponent"}: ${participant.name}`}
-      className={`relative flex min-w-0 flex-col items-center rounded-[10px] border px-4 pt-6 pb-5 text-center transition-colors sm:pt-8 ${
-        speaking ? "border-olive-light bg-[#fbfdef]" : offline ? "border-dashed border-[#d6d4cb] bg-surface" : "border-[#e3e1d9] bg-card"
+      className={`relative flex min-w-0 flex-col items-center rounded-[10px] border px-3 pt-10 pb-5 text-center transition-colors ${
+        speaking ? "border-olive-light bg-positive-bg" : offline ? "border-dashed border-line-strong bg-surface" : "border-line bg-card"
       }`}
     >
-      <span className="absolute top-3 left-3 text-[8px] font-bold tracking-[0.8px] text-faint">
+      <span className="absolute top-3 left-4 text-meta font-bold tracking-[0.8px] text-faint">
         {participant.isYou ? "YOU" : "OPPONENT"}
       </span>
 
       <div
         className={`grid size-16 place-items-center rounded-full font-display text-xl font-extrabold sm:size-20 sm:text-2xl ${
-          participant.isYou ? "bg-[#e8ebdc] text-[#52642e]" : "bg-[#ecebe4] text-[#55574f]"
-        } ${speaking ? "animate-pulse-ring" : ""} ${offline ? "opacity-45" : ""}`}
+          participant.isYou ? "bg-ink text-accent" : "bg-sand text-ink"
+        } ${speaking ? "animate-pulse-ring" : ""} ${offline ? "grayscale" : ""}`}
       >
         {initials(participant.name)}
       </div>
@@ -59,7 +59,7 @@ export function SpeakerCard({ participant, graceLabel }: { participant: RoomPart
       <strong className="mt-3.5 max-w-full truncate text-sm font-bold">{participant.name}</strong>
 
       <span
-        className={`mt-2 flex items-center gap-2 text-[11px] ${
+        className={`mt-2 flex max-w-full items-center gap-2 text-label [overflow-wrap:anywhere] ${
           offline ? "font-bold text-caution" : participant.micMuted ? "font-bold text-danger" : "text-muted"
         }`}
       >

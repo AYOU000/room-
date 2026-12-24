@@ -40,8 +40,8 @@ export function JoinRoomCard({ onJoin, caseSensitive = false }: { onJoin: (code:
   }
 
   return (
-    <section aria-labelledby="join-heading" className="flex min-w-0 flex-col rounded-[10px] bg-sand p-5 sm:p-7.5">
-      <Kicker className="text-[9px]">GOT AN INVITE?</Kicker>
+    <section aria-labelledby="join-heading" className="flex min-w-0 flex-col rounded-[10px] border border-line bg-surface p-5 sm:p-7.5">
+      <Kicker>GOT AN INVITE?</Kicker>
       <h2 id="join-heading" className="mt-3 font-display text-[22px] font-bold tracking-[-1px]">
         Join a debate.
       </h2>
@@ -50,7 +50,7 @@ export function JoinRoomCard({ onJoin, caseSensitive = false }: { onJoin: (code:
       </p>
 
       {joinedRoomId ? (
-        <p role="status" className="rounded-[7px] border border-olive-light bg-[#fbfdef] p-4 text-xs leading-[1.7]">
+        <p role="status" className="rounded-[7px] border border-olive-light bg-positive-bg p-4 text-xs leading-[1.7]">
           You're in. Open the waiting room to mark yourself ready and start the debate:{" "}
           <Link
             to={`/lobby?room=${encodeURIComponent(joinedRoomId)}`}

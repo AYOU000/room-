@@ -1,4 +1,14 @@
 # Findings and release register
+## Integration through 7b31018
+
+See [integrated results](MEMBER-5-INTEGRATION.md) for measured outcomes. Earlier entries reflect their stated build.
+
+| Finding | Severity and owner | Action and retest |
+|---|---|---|
+| M5-25 • Continuous speech backlog | High availability impact • M4/M5 | Whisper failed to drain on the two-CPU host. Parakeet provided a complete repeat. Retest Whisper at target capacity. |
+| M5-26 • Capture gaps | High integrity impact • M2/M4 | Abrupt finish and concurrent build trials recorded late segments and clock drift. Scoring correctly failed closed. A quiet-host repeat passed. Investigate timing before submission. |
+| M5-27 • Inherited proxy routing | High potential privacy impact • M5 | A standalone lab request used the managed proxy. No real grant was used. Exclude internal destinations from proxy routing. Retest reached both isolated upstreams and rejected foreign media origin. Repeat full TLS and RTC on target hosts. |
+
 ## SRS v1.1 review on 51c4661 plus Member 5 changes
 
 | Finding | Severity and owner | Remediation and retest |

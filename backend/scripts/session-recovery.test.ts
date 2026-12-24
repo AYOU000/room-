@@ -105,6 +105,20 @@ beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); at(0); });
 afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); });
 
 describe('reconnect controller and 60 s grace', () => {
+  it('revokes stale waiting-room rights on reconnect even when webhooks are disabled', async () => {
+    const w = world({state:'WAITING'});
+    w.spies[0]!.mockResolvedValue([
+      {identity:FIRST, permission:{canPublish:true,canSubscribe:false}},
+      {identity:SECOND, permission:{canPublish:false,canSubscribe:false}},
+    ] as never);
+    await w.runtime.tick();
+    expect(w.spies[1]).toHaveBeenCalledTimes(1);
+    expect(w.spies[1]).toHaveBeenCalledWith('room_'+SID,FIRST,{
+      permission:{canPublish:false,canSubscribe:false,canPublishData:false}
+    });
+    expect(w.calls.removed).toEqual([]);
+  });
+
   it('keeps the timer running and restores state when the player returns inside the grace', async () => {
     const w = world();
     const endsAt = w.session.endsAt.getTime();
@@ -311,6 +325,11 @@ describe('LiveKit webhooks', () => {
     const mic = await signed(w, ev('e7', 'track_published', { participant: { identity: SECOND }, track: { source: 'MICROPHONE', type: 'AUDIO' } }));
     await w.runtime.handleWebhook(mic.body, mic.authorization);
     expect(w.calls.removed).toEqual(['2d7c5c74-6c5e-4a65-9caf-8caf4f7f8c03', FIRST]); // the active member's microphone is allowed
+    w.session.endsAt = new Date(Date.now());
+    const expired = await signed(w, ev('expired', 'track_published', { participant: { identity: SECOND }, track: { source: 'MICROPHONE', type: 'AUDIO' } }));
+    await w.runtime.handleWebhook(expired.body, expired.authorization);
+    expect(w.calls.removed).toContain(SECOND);
+    w.calls.removed.length = 0;
     w.session.state = 'FINISHING';
     const late = await signed(w, ev('e8', 'track_published', { participant: { identity: SECOND }, track: { source: 'MICROPHONE', type: 'AUDIO' } }));
     await w.runtime.handleWebhook(late.body, late.authorization);

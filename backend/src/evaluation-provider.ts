@@ -60,6 +60,14 @@ export function configuredProvider(env: NodeJS.ProcessEnv = process.env): Evalua
   const settings = providerSettings(env);
   if (env.EVALUATION_APPROVED !== 'true' || !settings ||
       !env.EVALUATION_CONSENT_VERSION?.trim() || !key?.trim() || !modelId || !/^[A-Za-z0-9._-]{1,128}$/.test(modelId)) return;
+  const deepSeek = env.EVALUATION_PROVIDER === 'deepseek';
+  // One fixed-format event per failed attempt. Never log request data, headers, bodies or exceptions.
+  function report(stage: 'transport' | 'http' | 'response_body', status?: number) {
+    if (!deepSeek) return;
+    const httpStatus = status !== undefined && Number.isInteger(status) && status >= 100 && status <= 599 ? status : null;
+    try { console.warn(JSON.stringify({ event: 'evaluation.deepseek_failure', stage, httpStatus })); }
+    catch { /* Diagnostics must not affect retries or scoring. */ }
+  }
   return { modelId, async evaluate(input, signal) {
     if (Buffer.byteLength(input) > maxInputBytes) throw new Error('INPUT_TOO_LARGE');
     const response = await fetch(settings.endpoint, {
@@ -67,12 +75,21 @@ export function configuredProvider(env: NodeJS.ProcessEnv = process.env): Evalua
       headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
       body: JSON.stringify({ model: modelId, ...settings.options,
         messages: [{ role: 'system', content: settings.instructions }, { role: 'user', content: input }] }),
-    }).catch(() => { signal.throwIfAborted(); throw new TransientProviderError(); });
+    }).catch(() => {
+      signal.throwIfAborted();
+      report('transport');
+      throw new TransientProviderError();
+    });
     if (!response.ok) {
+      report('http', response.status);
       await response.body?.cancel();
       if ([408,429,500,502,503,504].includes(response.status)) throw new TransientProviderError();
       throw new Error('PROVIDER_ERROR');
     }
-    return readAnswer(response);
+    try { return await readAnswer(response); }
+    catch (error) {
+      if (error instanceof TransientProviderError && !signal.aborted) report('response_body', response.status);
+      throw error;
+    }
   } };
 }

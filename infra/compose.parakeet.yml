@@ -11,11 +11,12 @@
 # Leave this file out of the command to go back to Whisper. Nothing else changes.
 services:
   transcription:
-    image: room-transcription-parakeet
+    image: ${PARAKEET_IMAGE:-room-transcription-parakeet}
     build:
       dockerfile: Parakeet.Dockerfile
     command: ['python', '/opt/room/parakeet_server.py']
     environment:
       ASR_THREADS: ${ASR_THREADS:-4}
+      ASR_WORKERS: ${ASR_WORKERS:-1}
     volumes:
       - ${PARAKEET_MODEL_DIR:-./.local/parakeet}:/models:ro

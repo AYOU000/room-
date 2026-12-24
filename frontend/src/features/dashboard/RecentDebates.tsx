@@ -4,8 +4,8 @@ import type { EvaluationStatus, RecentDebate, SessionStatus } from "./types";
 const dateFormat = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric" });
 
 const sessionLabel: Record<SessionStatus, { text: string; className: string }> = {
-  completed: { text: "Completed", className: "border-olive-light bg-[#fbfdef] text-[#52642e]" },
-  interrupted: { text: "Interrupted", className: "border-[#ecd9a8] bg-[#fdf8ea] text-[#7a5a12]" },
+  completed: { text: "Completed", className: "border-olive-light bg-positive-bg text-olive-dark" },
+  interrupted: { text: "Interrupted", className: "border-caution-line bg-caution-bg text-caution" },
   cancelled: { text: "Cancelled", className: "border-line bg-surface text-muted" },
 };
 
@@ -18,7 +18,7 @@ const evaluationText: Record<Exclude<EvaluationStatus, "completed">, string> = {
 
 function Result({ debate }: { debate: RecentDebate }) {
   if (debate.evaluation !== "completed" || !debate.scores) {
-    return <span className="text-[11px] text-muted">{evaluationText[debate.evaluation as keyof typeof evaluationText]}</span>;
+    return <span className="text-label text-muted">{evaluationText[debate.evaluation as keyof typeof evaluationText]}</span>;
   }
 
   const { you, opponent } = debate.scores;
@@ -28,24 +28,24 @@ function Result({ debate }: { debate: RecentDebate }) {
       <span className="text-[15px] font-semibold tabular-nums">
         {you} <span className="text-faint">–</span> {opponent}
       </span>
-      <span className="text-[10px] text-muted">{outcome}</span>
+      <span className="text-meta text-muted">{outcome}</span>
     </span>
   );
 }
 
 export function RecentDebates({ debates }: { debates: RecentDebate[] }) {
   return (
-    <section aria-labelledby="recent-heading" className="rounded-[10px] border border-[#e3e1d9] bg-card">
-      <div className="flex items-end justify-between gap-4 border-b border-line px-5 pt-5 pb-4 sm:px-7.5 sm:pt-6.5">
+    <section aria-labelledby="recent-heading" className="rounded-[10px] border border-line bg-card">
+      <div className="flex flex-wrap items-end justify-between gap-3 border-b border-line px-5 pt-5 pb-4 sm:px-7.5 sm:pt-6.5">
         <div>
           <h2 id="recent-heading" className="font-display text-[22px] font-bold tracking-[-1px]">
             Recent debates
           </h2>
-          <p className="mt-1 text-[11px] text-muted">Only you and your opponent can see these.</p>
+          <p className="mt-1 text-label text-muted">Only you and your opponent can see these.</p>
         </div>
         <Link
           to="/history"
-          className="text-[11px] font-bold whitespace-nowrap underline underline-offset-2 hover:text-ink"
+          className="inline-flex min-h-7 items-center text-label font-bold whitespace-nowrap underline underline-offset-2 hover:text-ink"
         >
           Full history
         </Link>
@@ -67,7 +67,7 @@ export function RecentDebates({ debates }: { debates: RecentDebate[] }) {
                 >
                   <div className="min-w-0">
                     <p className="text-[13px] leading-snug font-bold wrap-break-word">{debate.topic}</p>
-                    <p className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-muted">
+                    <p className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-label text-muted">
                       <span>vs {debate.opponentName}</span>
                       <span aria-hidden="true">·</span>
                       <time dateTime={debate.startedAt}>{dateFormat.format(new Date(debate.startedAt))}</time>
@@ -76,7 +76,7 @@ export function RecentDebates({ debates }: { debates: RecentDebate[] }) {
                     </p>
                   </div>
                   <div className="flex items-center justify-between gap-4 sm:justify-end">
-                    <span className={`rounded border px-2 py-1 text-[10px] font-bold ${status.className}`}>{status.text}</span>
+                    <span className={`rounded border px-2 py-1 text-meta font-bold ${status.className}`}>{status.text}</span>
                     <div className="sm:w-36 sm:text-right">
                       <Result debate={debate} />
                     </div>

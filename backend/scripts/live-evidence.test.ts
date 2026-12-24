@@ -35,6 +35,7 @@ function simulated(mode = 'pass') {
     const body = JSON.parse(String(init.body));
     expect(init.redirect).toBe('error');
     if (mode === 'timeout') return new Promise<Response>(() => {});
+    if (mode === 'fetch-outage' && 'url' in body) return new Response('', { status: 503 });
     if (mode === 'http') return new Response('', { status: 429 });
     if ('query' in body && mode === 'nohit') return Response.json({ results: [] });
     if ('url' in body && mode === 'irrelevant') return Response.json({ content: 'Unrelated document' });
@@ -101,6 +102,7 @@ it.each([
   ['nohit', 1],
   ['irrelevant', 2],
   ['http', 1],
+  ['fetch-outage', 2],
 ] as const)('keeps scores and offline claims after %s', async (mode, count) => {
   const fetch = simulated(mode),
     h = worker();
@@ -110,6 +112,13 @@ it.each([
   const [, scores, , evidence] = h.store.complete.mock.calls[0];
   expect(scores.map((r: { total: number }) => r.total)).toEqual([76, 76]);
   expect(evidence.mode).toBe('offline');
+  for (const claim of evidence.claims) {
+    if (claim.claimParaphrase === exampleClaim && (mode === 'http' || mode === 'fetch-outage')) {
+      expect(claim.explanation).toContain('Live verification was unavailable.');
+    } else {
+      expect(claim.explanation).not.toContain('Live verification was unavailable.');
+    }
+  }
   expect(evidence.claims.slice(0, 2)).toMatchObject([
     { verdict: 'insufficient_evidence', sources: [] },
     { verdict: 'supported' },
@@ -135,5 +144,9 @@ it('times out evidence without retry or late citation even if transport ignores 
   await vi.advanceTimersByTimeAsync(60001);
   expect(fetch).toHaveBeenCalledTimes(1);
   expect(h.store.complete.mock.calls[0][3].mode).toBe('offline');
+  expect(h.store.complete.mock.calls[0][3].claims).toMatchObject(
+    members.map(participantId => ({ participantId, verdict: 'insufficient_evidence', sources: [],
+      explanation: expect.stringContaining('Live verification was unavailable.') })),
+  );
   expect(fetch.mock.calls[0][1].signal?.aborted).toBe(true);
 });

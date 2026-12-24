@@ -1,8 +1,8 @@
 export type StatusTone = "idle" | "live" | "checking" | "offline";
 
 const toneClass: Record<StatusTone, string> = {
-  idle: "bg-[#b8b9b0]",
-  live: "bg-live shadow-[0_0_0_3px_rgb(75_155_85/12%)]",
+  idle: "bg-line-strong",
+  live: "bg-live ring-3 ring-live/10",
   checking: "bg-warn",
   offline: "bg-offline",
 };

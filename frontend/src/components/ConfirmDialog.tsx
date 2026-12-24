@@ -65,7 +65,7 @@ export function ConfirmDialog({
 
   return (
     <div
-      className="fixed inset-0 z-40 grid place-items-center bg-[rgb(32_33_30/45%)] p-4"
+      className="fixed inset-0 z-40 grid place-items-center bg-ink/50 p-4"
       onMouseDown={onCancel}
     >
       <div
@@ -76,7 +76,7 @@ export function ConfirmDialog({
         aria-describedby={bodyId}
         onKeyDown={onKeyDown}
         onMouseDown={(event) => event.stopPropagation()}
-        className="w-full max-w-100 rounded-[10px] bg-card p-6 shadow-[0_24px_70px_rgb(32_33_30/25%)]"
+        className="w-full max-w-100 rounded-[10px] bg-card p-6 shadow-dialog"
       >
         <h2 id={titleId} className="font-display text-xl font-bold tracking-[-0.5px]">
           {title}

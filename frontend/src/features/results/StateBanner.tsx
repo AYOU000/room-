@@ -40,6 +40,7 @@ export function StateBanner({ state, reason }: StateBannerProps) {
       aria-labelledby="state-heading"
       className={`rounded-[10px] border p-6 ${toneClass[state]}`}
     >
+      <h2 className="sr-only">Evaluation status</h2>
       <h3
         id="state-heading"
         className="font-display text-[20px] font-bold tracking-[-0.5px]"
@@ -47,7 +48,7 @@ export function StateBanner({ state, reason }: StateBannerProps) {
         {copy.title}
       </h3>
       <p className="mt-2 text-[13px] leading-[1.7]">{reason ?? copy.body}</p>
-      <p className="mt-4 text-[11px] leading-[1.6] opacity-80">
+      <p className="mt-4 text-label leading-[1.6]">
         No winner is shown. This page only reports the evaluation state.
       </p>
     </section>

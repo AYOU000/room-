@@ -97,6 +97,49 @@ function harness(evaluate = vi.fn(fixtureProvider.evaluate)) {
   const request = (age = 0): Claim => ({ sessionId:randomUUID(), endedAt:new Date(Date.now()-age), members, captureComplete:true });
   return { worker,store,request,evaluate };
 }
+const deepSeek = { ...config, EVALUATION_PROVIDER:'deepseek', EVALUATION_MODEL:'deepseek-flash' };
+it.each([400,401,402,403,404,408,422,429,500,502,503,504])('logs only the DeepSeek HTTP status per failed attempt (%i)', async status => {
+  const warn = vi.fn();
+  vi.stubGlobal('console',{ ...console,warn });
+  const transport = vi.fn(async () => new Response('sensitive body',{ status, statusText:'private reason',
+    headers:{ 'x-request-id':'sensitive identifier' } }));
+  vi.stubGlobal('fetch',transport);
+  const h = harness(vi.fn(configuredProvider(deepSeek)!.evaluate));
+  const request = h.request();
+  await h.worker.submit(request,'private topic and speech');
+  await vi.waitFor(() => expect(h.store.finish).toHaveBeenCalledWith(request.sessionId,'FAILED','PROVIDER_ERROR'));
+  const attempts = [408,429,500,502,503,504].includes(status) ? 2 : 1;
+  expect(transport).toHaveBeenCalledTimes(attempts);
+  expect(h.store.complete).not.toHaveBeenCalled();
+  expect(warn.mock.calls).toEqual(Array(attempts).fill([JSON.stringify({
+    event:'evaluation.deepseek_failure',stage:'http',httpStatus:status,
+  })]));
+});
+it('distinguishes DeepSeek transport and interrupted body failures without logging private errors', async () => {
+  const warn = vi.fn();
+  vi.stubGlobal('console',{ ...console,warn });
+  const error = new Error('private identifier and credentials');
+  const stream = new ReadableStream({ start(controller) { controller.error(error); } });
+  vi.stubGlobal('fetch',vi.fn().mockRejectedValueOnce(error).mockResolvedValueOnce(new Response(stream)));
+  const provider = configuredProvider(deepSeek)!;
+  for (let i=0;i<2;i++) await expect(provider.evaluate('private speech',new AbortController().signal)).rejects.toThrow(TransientProviderError);
+  expect(warn.mock.calls).toEqual([
+    [JSON.stringify({event:'evaluation.deepseek_failure',stage:'transport',httpStatus:null})],
+    [JSON.stringify({event:'evaluation.deepseek_failure',stage:'response_body',httpStatus:200})],
+  ]);
+});
+it('keeps aborted calls, invalid JSON content and other providers out of DeepSeek diagnostics', async () => {
+  const warn = vi.fn();
+  vi.stubGlobal('console',{ ...console,warn });
+  vi.stubGlobal('fetch',vi.fn().mockRejectedValueOnce(new Error('cancelled'))
+    .mockResolvedValueOnce(Response.json({choices:[{finish_reason:'stop',message:{content:'  '}}]}))
+    .mockResolvedValueOnce(new Response(null,{status:401})));
+  const provider = configuredProvider(deepSeek)!;
+  await expect(provider.evaluate('{}',AbortSignal.abort(new Error('stop')))).rejects.toThrow('stop');
+  await expect(provider.evaluate('{}',new AbortController().signal)).rejects.toThrow(InvalidOutput);
+  await expect(configuredProvider(config)!.evaluate('{}',new AbortController().signal)).rejects.toThrow('PROVIDER_ERROR');
+  expect(warn).not.toHaveBeenCalled();
+});
 it('retries a transient failure once and persists only validated scores', async () => {
   const h = harness(); h.evaluate.mockRejectedValueOnce(new TransientProviderError());
   await h.worker.submit(h.request(),'{}');

@@ -5,6 +5,8 @@ import { roomRequest, RoomApiError, type RoomSnapshot } from '../lib/room-api';
 import { LiveTranscript } from '../features/debate-room/LiveTranscriptPanel';
 import { removeSessionTranscript } from '../features/debate-room/transcriptCache';
 
+import { Button } from '../components/Button';
+import { controlClass } from '../components/Field';
 import { DiscussionAudio } from './DiscussionAudio';
 import { subscribeSession } from '../lib/session-events';
 
@@ -17,12 +19,15 @@ function ServerTimer({ endsAt, serverTime }: { endsAt: string; serverTime: strin
   const interval = setInterval(render, 100);
   return () => clearInterval(interval);
  },[endsAt,serverTime]);
- return <p role="timer">{seconds === null ? 'Synchronizing…' : Math.floor(seconds/60) + ':' + String(seconds%60).padStart(2,'0')}</p>;
+ return <p className="font-display text-3xl font-bold tabular-nums" role="timer">{seconds === null ? 'Synchronizing…' : Math.floor(seconds/60) + ':' + String(seconds%60).padStart(2,'0')}</p>;
 }
 
 export function LobbyPage() {
  const auth = useAuthSession();
- return <main className="mx-auto max-w-3xl space-y-5 py-10"><h1 className="text-3xl font-bold">Room lobby</h1>{auth ? <SignedInLobby key={auth.userId} auth={auth}/> : <p role="status">Sign in to create or join a room.</p>}</main>;
+ return <div className="mx-auto max-w-5xl space-y-6 py-9 sm:py-14">
+   <h1 className="page-title">Room lobby</h1>
+   {auth ? <SignedInLobby key={auth.userId} auth={auth}/> : <p role="status" className="room-notice">Sign in to create or join a room.</p>}
+ </div>;
 }
 function SignedInLobby({auth}: {auth:AuthSession}) {
  const [params,setParams] = useSearchParams();
@@ -113,27 +118,63 @@ function SignedInLobby({auth}: {auth:AuthSession}) {
   pending.current=true; revision.current++; setBusy(true);setError('');
   try {await task();} catch(e) {message(e);} finally {pending.current=false;setBusy(false);}
  }
- const fields = <><label className="block">Topic<input className="block w-full border p-2" required minLength={5} maxLength={200} value={topic} onChange={e=>setTopic(e.target.value)}/></label><label className="block">Description<textarea className="block w-full border p-2" maxLength={2000} value={description} onChange={e=>setDescription(e.target.value)}/></label><label className="block">Duration (minutes)<input className="block border p-2" type="number" required min={2} max={30} step={1} value={minutes} onChange={e=>setMinutes(Number(e.target.value))}/></label></>;
+ const fields = <>
+   <label className="grid gap-2 text-sm font-bold">Topic<input className={controlClass + " min-h-11"} required minLength={5} maxLength={200} value={topic} onChange={e=>setTopic(e.target.value)}/></label>
+   <label className="grid gap-2 text-sm font-bold">Description<textarea className={controlClass + " min-h-24 py-2.5"} maxLength={2000} value={description} onChange={e=>setDescription(e.target.value)}/></label>
+   <label className="grid gap-2 text-sm font-bold">Duration (minutes)<input className={controlClass + " min-h-11 max-w-36"} type="number" required min={2} max={30} step={1} value={minutes} onChange={e=>setMinutes(Number(e.target.value))}/></label>
+ </>;
  const body = () => ({title:topic.trim(),description,durationSeconds:minutes*60});
  const open = (snapshot:RoomSnapshot) => {setInvite(snapshot.inviteCode ? {roomId:snapshot.room.id,code:snapshot.inviteCode} : null);setConsent(false);apply(snapshot);setParams({room:snapshot.room.id});};
  const me = room?.participants.find(p=>p.participantId===auth.userId);
  const creator = room?.room.creatorId===auth.userId;
  return <div className="space-y-5">
- {error && <p role="alert" className="text-red-700">{error}</p>}
- {!roomId ? <>
- <form className="space-y-3 rounded border p-5" onSubmit={e=>{e.preventDefault();void perform(async()=>open(await roomRequest<RoomSnapshot>(auth.accessToken,'/rooms','POST',body())));}}><h2 className="text-xl font-bold">Create a room</h2><fieldset disabled={busy} className="space-y-3">{fields}<button className="border px-4 py-2" type="submit">Create room</button></fieldset></form>
- <form className="space-y-3 rounded border p-5" onSubmit={e=>{e.preventDefault();void perform(async()=>open(await roomRequest<RoomSnapshot>(auth.accessToken,'/rooms/join','POST',{inviteCode:code.trim()})));}}><h2 className="text-xl font-bold">Join a room</h2><label>Invite code<input className="block w-full border p-2" required pattern={'[A-Za-z0-9_\\-]{43}'} autoCapitalize="none" autoComplete="off" spellCheck={false} value={code} onChange={e=>setCode(e.target.value)} disabled={busy}/></label><button className="border px-4 py-2" disabled={busy}>Join room</button></form>
- </> : !room ? <p role="status">Loading room…</p> : <>
- <h2 className="text-2xl font-bold">{room.room.title}</h2><p>{room.room.description}</p><p>{room.room.durationSeconds/60} minutes · {room.session.state}</p>
- {invite?.roomId === room.room.id && room.session.state === 'waiting' && <p>Invite code: <code className="break-all select-all">{invite.code}</code></p>}
- <ul aria-label="Participants">{[1,2].map(slot=>{const p=room.participants.find(p=>p.slot===slot);return <li key={slot}>Slot {slot}: {p ? `${p.participantId===auth.userId?'You':'Opponent'} — ${p.ready?'Ready':'Not ready'} — ${p.connection}` : 'Waiting for opponent'}</li>;})}</ul>
- {['finishing','ended','cancelled'].includes(room.session.state) && <p>Evaluation {room.session.evaluationStatus} · <Link className="underline" to={'/sessions/' + room.session.id + '/result'}>View debate result</Link></p>}
+ {error && <p role="alert" className="room-error">{error}</p>}
+ {!roomId ? <div className="grid items-start gap-5 tab:grid-cols-[1.2fr_1fr]">
+ <form className="panel space-y-5" onSubmit={e=>{e.preventDefault();void perform(async()=>open(await roomRequest<RoomSnapshot>(auth.accessToken,'/rooms','POST',body())));}}>
+   <h2 className="panel-title">Create a room</h2>
+   <fieldset disabled={busy} className="space-y-4">{fields}<Button type="submit" className="w-full">Create room</Button></fieldset>
+ </form>
+ <form className="panel space-y-5" onSubmit={e=>{e.preventDefault();void perform(async()=>open(await roomRequest<RoomSnapshot>(auth.accessToken,'/rooms/join','POST',{inviteCode:code.trim()})));}}>
+   <h2 className="panel-title">Join a room</h2>
+   <label className="grid gap-2 text-sm font-bold">Invite code<input className={controlClass + " min-h-11 font-mono"} required pattern={'[A-Za-z0-9_\\-]{43}'} autoCapitalize="none" autoComplete="off" spellCheck={false} value={code} onChange={e=>setCode(e.target.value)} disabled={busy}/></label>
+   <Button type="submit" className="w-full" disabled={busy}>Join room</Button>
+ </form>
+ </div> : !room ? <p role="status" className="room-notice">Loading room…</p> : <>
+ <section className="panel space-y-5 [overflow-wrap:anywhere]">
+   <header className="flex flex-wrap items-start justify-between gap-3">
+     <div className="min-w-0 flex-1 basis-64">
+       <h2 className="panel-title">{room.room.title}</h2>
+       <p className="mt-1 text-sm leading-relaxed text-muted">{room.room.description}</p>
+     </div>
+     <p className="rounded-full bg-ink px-3 py-1.5 text-label font-bold text-white">
+       {room.room.durationSeconds/60} minutes · <span className="text-accent">{room.session.state}</span>
+     </p>
+   </header>
+   {invite?.roomId === room.room.id && room.session.state === 'waiting' &&
+     <p className="rounded-lg bg-surface p-4 text-sm font-bold">Invite code: <code className="mt-1 block break-all select-all font-mono text-base">{invite.code}</code></p>}
+   <ul aria-label="Participants" className="grid gap-3 sm:grid-cols-2">
+     {[1,2].map(slot => {
+       const p = room.participants.find(p => p.slot === slot);
+       return <li key={slot} className="rounded-lg border border-line p-4">
+         <p className="text-meta font-bold tracking-wide text-muted">Slot {slot}</p>
+         {p ? <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
+           <strong>{p.participantId === auth.userId ? 'You' : 'Opponent'}</strong>
+           <span className={p.ready ? 'rounded-full bg-ink px-3 py-1 text-label font-bold text-accent' : 'rounded-full bg-sand px-3 py-1 text-label font-bold text-muted'}>
+             {p.ready ? 'Ready' : 'Not ready'}
+           </span>
+           <span className="w-full text-sm text-muted">Connection · {p.connection}</span>
+         </div> : <p className="mt-2 text-muted">Waiting for opponent</p>}
+       </li>;
+     })}
+   </ul>
+ </section>
+ {['finishing','ended','cancelled'].includes(room.session.state) && <p className="room-notice">Evaluation {room.session.evaluationStatus} · <Link className="underline" to={'/sessions/' + room.session.id + '/result'}>View debate result</Link></p>}
  {me?.ready && ['waiting','active'].includes(room.session.state) && <DiscussionAudio key={room.session.id} sessionId={room.session.id} token={auth.accessToken} opponentId={room.participants.find(p => p.participantId !== auth.userId)?.participantId} active={room.session.state==='active'}/>}
  {room.session.state==='active' && <>
   {room.session.endsAt && <ServerTimer endsAt={room.session.endsAt} serverTime={room.session.serverTime}/>}
-  <button disabled={busy} onClick={() => {
+  <Button variant="danger" disabled={busy} onClick={() => {
    if (window.confirm('End the discussion for both participants?')) void perform(async () => apply(await roomRequest<RoomSnapshot>(auth.accessToken,`/sessions/${room.session.id}/finish`,'POST',{})));
-  }}>End discussion</button>
+  }}>End discussion</Button>
  </>}
  {room.session.state==='active' && <LiveTranscript key={'transcript-' + room.session.id}
    sessionId={room.session.id} accessToken={auth.accessToken} endsAt={room.session.endsAt} serverTime={room.session.serverTime}
@@ -143,13 +184,24 @@ function SignedInLobby({auth}: {auth:AuthSession}) {
      micMuted: false, speaking: false,
    }))} />}
  {room.session.state==='waiting' && <>
- {creator && <button disabled={busy || room.participants.length !== 2 || room.participants.some(p => !p.ready || p.connection !== 'connected')} onClick={() => void perform(async () => apply(await roomRequest<RoomSnapshot>(auth.accessToken,`/rooms/${room.room.id}/start`,'POST',{})))}>Start discussion</button>}
- {creator && <form className="space-y-3 border p-4" onSubmit={e=>{e.preventDefault();void perform(async()=>{apply(await roomRequest<RoomSnapshot>(auth.accessToken,`/rooms/${room.room.id}`,'PATCH',body()));setConsent(false);});}}><h3>Edit topic or duration</h3><button type="button" className="underline" onClick={()=>{setTopic(room.room.title);setDescription(room.room.description??'');setMinutes(room.room.durationSeconds/60);}}>Load current settings</button><fieldset disabled={busy}>{fields}<button className="border px-4 py-2">Save changes</button></fieldset></form>}
- <p>One timed discussion with both microphones available. AI feedback can be wrong. Transcripts are temporary; speech text may be processed by external transcription and AI services. With external scoring enabled, the selected provider receives speech text under its own retention policy. While a debate is live this browser keeps a temporary copy of the transcript; it is deleted when the debate ends or you sign out and expires 5 minutes after the end, but cannot be deleted while the browser is closed. Scores, feedback, claim paraphrases and source citations remain in private history.</p>
+ <div className={creator ? "grid items-start gap-5 tab:grid-cols-[1fr_1.2fr]" : "grid gap-5"}>
+ {creator && <form className="panel space-y-4" onSubmit={e=>{e.preventDefault();void perform(async()=>{apply(await roomRequest<RoomSnapshot>(auth.accessToken,`/rooms/${room.room.id}`,'PATCH',body()));setConsent(false);});}}>
+   <h2 className="panel-title">Edit topic or duration</h2>
+   <button type="button" className="min-h-7 text-sm font-bold underline underline-offset-4" onClick={()=>{setTopic(room.room.title);setDescription(room.room.description??'');setMinutes(room.room.durationSeconds/60);}}>Load current settings</button>
+   <fieldset disabled={busy} className="space-y-4">{fields}<Button variant="outline" type="submit">Save changes</Button></fieldset>
+ </form>}
+ <section className="panel space-y-4 text-sm leading-relaxed text-muted">
+   <h2 className="panel-title">Privacy and consent</h2>
+   <p>One timed discussion with both microphones available. AI feedback can be wrong. Transcripts are temporary; speech text may be processed by external transcription and AI services. With external scoring enabled, the selected provider receives speech text under its own retention policy. While a debate is live this browser keeps a temporary copy of the transcript; it is deleted when the debate ends or you sign out and expires 5 minutes after the end, but cannot be deleted while the browser is closed. Scores, feedback, claim paraphrases and source citations remain in private history.</p>
  {room.requiredConsentVersion === 'privacy-evidence-v2' && <p>For eligible factual claims, ROOM may send a fixed public search query and a reviewed publisher URL to DeepSeek. Search and Fetch receive no speech or account identifiers. The verified citation and access time appear in your private results.</p>}
- <label className="block"><input type="checkbox" checked={consent} onChange={e=>setConsent(e.target.checked)} disabled={busy}/> I have reviewed the topic, duration and processing notice and consent.</label>
- <button className="border px-4 py-2" disabled={busy||(!me?.ready&&!consent)} onClick={()=>void perform(async()=>apply(await roomRequest<RoomSnapshot>(auth.accessToken,`/rooms/${room.room.id}/ready`,'POST',{ready:!me?.ready,consentVersion:room.requiredConsentVersion ?? 'privacy-v1'})))}>{me?.ready?'Withdraw readiness':'Ready'}</button>
- <button className="border px-4 py-2" disabled={busy} onClick={()=>void perform(async()=>{await roomRequest<void>(auth.accessToken,`/rooms/${room.room.id}/leave`,'POST',{});setInvite(null);setParams({});setRoom(null);})}>{creator?'Cancel and leave':'Leave room'}</button>
+   <label className="flex cursor-pointer items-start gap-3 rounded-lg bg-surface p-4 font-bold text-ink"><input type="checkbox" className="mt-0.5 size-5 shrink-0" checked={consent} onChange={e=>setConsent(e.target.checked)} disabled={busy}/> I have reviewed the topic, duration and processing notice and consent.</label>
+ </section>
+ </div>
+ <div className="flex flex-wrap items-center gap-3">
+ <Button variant={me?.ready ? "outline" : "primary"} disabled={busy||(!me?.ready&&!consent)} onClick={()=>void perform(async()=>apply(await roomRequest<RoomSnapshot>(auth.accessToken,`/rooms/${room.room.id}/ready`,'POST',{ready:!me?.ready,consentVersion:room.requiredConsentVersion ?? 'privacy-v1'})))}>{me?.ready?'Withdraw readiness':'Ready'}</Button>
+ {creator && <Button variant="accent" disabled={busy || room.participants.length !== 2 || room.participants.some(p => !p.ready || p.connection !== 'connected')} onClick={() => void perform(async () => apply(await roomRequest<RoomSnapshot>(auth.accessToken,`/rooms/${room.room.id}/start`,'POST',{})))}>Start discussion</Button>}
+ <Button variant="danger" className="sm:ml-auto" disabled={busy} onClick={()=>void perform(async()=>{await roomRequest<void>(auth.accessToken,`/rooms/${room.room.id}/leave`,'POST',{});setInvite(null);setParams({});setRoom(null);})}>{creator?'Cancel and leave':'Leave room'}</Button>
+ </div>
  </>}
  </>}
  </div>;

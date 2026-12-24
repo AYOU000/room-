@@ -1,38 +1,49 @@
 @import "tailwindcss";
 
 @theme {
-  --font-sans: "DM Sans", sans-serif;
-  --font-display: "Manrope", sans-serif;
+  --font-sans: "DM Sans", "Segoe UI", Arial, sans-serif;
+  --font-display: "Manrope", "Segoe UI", Arial, sans-serif;
 
   --breakpoint-tab: 56.25rem;
 
-  --color-paper: #f8f7f3;
-  --color-card: #fffefa;
-  --color-surface: #faf9f5;
-  --color-sand: #eeeee5;
-  --color-ink: #20211e;
-  --color-ink-hover: #3c4230;
-  --color-muted: #777970;
-  --color-faint: #8b8c83;
-  --color-line: #e5e3dc;
-  --color-line-strong: #dcdcd1;
+  /* A divider separates content. An essential control needs a stronger edge. */
+  --color-paper: #f7f7f2;
+  --color-card: #ffffff;
+  --color-surface: #f3f6f9;
+  --color-sand: #eaf0f5;
+  --color-ink: #142338;
+  --color-ink-hover: #263d58;
+  --color-muted: #475569;
+  --color-faint: #596d80;
+  --color-line: #b8c1cb;
+  --color-line-strong: #596d80;
+  --color-comparison: #7690aa;
 
-  --color-accent: #d9f36a;
-  --color-accent-hover: #cce65b;
-  --color-olive: #8a974c;
-  --color-olive-dark: #48572b;
-  --color-olive-light: #b4c67b;
-  --color-focus: #a7bd50;
+  --color-accent: #d9f36d;
+  --color-accent-hover: #cbe955;
+  --color-olive: #586e20;
+  --color-olive-dark: #435619;
+  --color-olive-light: #8b9e5a;
+  --color-positive-bg: #f3f8e4;
+  --color-focus: #142338;
 
-  --color-live: #4b9b55;
-  --color-warn: #d3a43b;
-  --color-offline: #c2473b;
-  --color-danger: #a34236;
-  --color-danger-bg: #fff5f2;
-  --color-danger-line: #efd0c9;
-  --color-caution: #7a5a12;
-  --color-caution-bg: #fdf8ea;
-  --color-caution-line: #ecd9a8;
+  --color-live: #246440;
+  --color-warn: #935809;
+  --color-offline: #9e332c;
+  --color-danger: #9e332c;
+  --color-danger-bg: #fff3f0;
+  --color-danger-hover: #ffe7e1;
+  --color-danger-line: #be645a;
+  --color-caution: #704709;
+  --color-caution-bg: #fff7e4;
+  --color-caution-line: #a37529;
+
+  --text-meta: 0.75rem;
+  --text-meta--line-height: 1.5;
+  --text-label: 0.8125rem;
+  --text-label--line-height: 1.5;
+  --shadow-panel: 0 6px 20px rgb(20 35 56 / 4%);
+  --shadow-dialog: 0 24px 70px rgb(20 35 56 / 25%);
 
   --animate-level: level 900ms ease-in-out infinite;
   --animate-pulse-ring: pulse-ring 1.6s ease-out infinite;
@@ -49,10 +60,10 @@
 
   @keyframes pulse-ring {
     0% {
-      box-shadow: 0 0 0 0 rgb(217 243 106 / 70%);
+      box-shadow: 0 0 0 0 rgb(217 243 109 / 70%);
     }
     100% {
-      box-shadow: 0 0 0 10px rgb(217 243 106 / 0%);
+      box-shadow: 0 0 0 10px rgb(217 243 109 / 0%);
     }
   }
 }
@@ -70,9 +81,24 @@
     text-rendering: optimizeLegibility;
   }
 
-  :where(a, button, input, select, textarea):focus-visible {
+  input, textarea, select {
+    accent-color: var(--color-ink);
+  }
+
+  input[type="checkbox"] {
+    outline: 1px solid var(--color-line-strong);
+    outline-offset: -1px;
+  }
+
+  input[type="checkbox"]:focus-visible {
     outline: 3px solid var(--color-focus);
     outline-offset: 3px;
+  }
+
+  :focus-visible {
+    outline: 3px solid var(--color-focus);
+    outline-offset: 3px;
+    box-shadow: 0 0 0 3px var(--color-card);
   }
 
   button,
@@ -91,6 +117,37 @@
       scroll-behavior: auto !important;
       transition-duration: 0.01ms !important;
       animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
     }
+  }
+}
+
+@layer components {
+  .page-title {
+    @apply font-display text-[clamp(30px,4vw,42px)] leading-tight font-bold tracking-[-0.04em] text-ink;
+  }
+
+  .panel {
+    @apply min-w-0 rounded-xl border border-line bg-card p-5 shadow-panel sm:p-7;
+  }
+
+  .panel-title {
+    @apply font-display text-xl leading-tight font-bold tracking-tight text-ink;
+  }
+
+  .room-notice {
+    @apply rounded-lg border border-line bg-surface px-4 py-3 text-sm leading-relaxed text-muted;
+  }
+
+  .room-error {
+    @apply rounded-lg border border-danger-line bg-danger-bg px-4 py-3 text-sm leading-relaxed text-danger;
+  }
+
+  .lobby-link {
+    @apply inline-flex min-h-11 w-fit items-center rounded-lg bg-ink px-5 py-3 text-sm font-bold text-white transition-colors hover:bg-ink-hover;
+  }
+
+  .score-track {
+    @apply mt-1.5 h-2 overflow-hidden rounded-full bg-paper;
   }
 }

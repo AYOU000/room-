@@ -13,18 +13,18 @@ export function DebateTimer({ remainingMs, totalMs }: { remainingMs: number; tot
   const lastMinute = remainingMs <= 60_000;
 
   return (
-    <div className="grid min-w-36 gap-2">
+    <div className="grid min-w-0 shrink-0 gap-2 rounded-lg bg-ink px-5 py-4 sm:min-w-48">
       <div className="flex items-baseline justify-between gap-3">
-        <span className="text-[9px] font-bold tracking-[1.2px] text-faint">TIME LEFT</span>
+        <span className="text-meta font-bold tracking-[1.2px] text-white">TIME LEFT</span>
         {lastMinute && remainingMs > 0 && (
-          <span className="text-[10px] font-bold text-danger">Final minute</span>
+          <span className="rounded bg-danger-bg px-2 py-0.5 text-meta font-bold text-danger">Final minute</span>
         )}
       </div>
       <span
         role="timer"
         aria-label={`Time left ${formatClock(remainingMs)}`}
         className={`text-[40px] leading-none font-semibold tracking-[-1.5px] tabular-nums sm:text-[48px] ${
-          lastMinute ? "text-danger" : "text-ink"
+          lastMinute ? "text-white" : "text-accent"
         }`}
       >
         {formatClock(remainingMs)}
@@ -35,10 +35,10 @@ export function DebateTimer({ remainingMs, totalMs }: { remainingMs: number; tot
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={Math.round(progress * 100)}
-        className="h-1 overflow-hidden rounded-full bg-[#e8ebdc]"
+        className="h-1.5 overflow-hidden rounded-full bg-muted"
       >
         <div
-          className={`h-full rounded-full transition-[width] duration-300 ${lastMinute ? "bg-danger" : "bg-olive"}`}
+          className={`h-full rounded-full transition-[width] duration-300 ${lastMinute ? "bg-white" : "bg-accent"}`}
           style={{ width: `${progress * 100}%` }}
         />
       </div>

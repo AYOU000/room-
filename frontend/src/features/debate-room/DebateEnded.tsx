@@ -15,7 +15,9 @@ const reasonText: Record<EndReason, { title: string; body: string }> = {
   },
 };
 
-export function DebateEnded({ reason, topic, sessionId }: { reason: EndReason; topic: string; sessionId: string }) {
+export function DebateEnded({ reason, topic, sessionId, preview = true }: {
+  reason: EndReason; topic: string; sessionId: string; preview?: boolean;
+}) {
   const text = reasonText[reason];
 
   return (
@@ -29,18 +31,20 @@ export function DebateEnded({ reason, topic, sessionId }: { reason: EndReason; t
 
       <div className="mt-8 grid gap-3 text-left sm:grid-cols-2">
         <div className="rounded-[9px] border border-line bg-card p-4">
-          <p className="text-[11px] font-bold">Transcript deleted</p>
-          <p className="mt-1.5 text-[11px] leading-normal text-muted">
+          <p className="text-label font-bold">Transcript deleted</p>
+          <p className="mt-1.5 text-label leading-normal text-muted">
             The live text was removed from this browser. Room never saves it to its database.
           </p>
         </div>
         <div className="rounded-[9px] border border-line bg-card p-4">
-          <p className="flex items-center gap-2 text-[11px] font-bold">
+          <p className="flex items-center gap-2 text-label font-bold">
             <span aria-hidden="true" className="size-1.5 animate-pulse rounded-full bg-warn" />
-            Sample evaluation
+            {preview ? "Sample evaluation" : "Debate evaluation"}
           </p>
-          <p className="mt-1.5 text-[11px] leading-normal text-muted">
-            Explore sample scores and example claim checks for this debate preview.
+          <p className="mt-1.5 text-label leading-normal text-muted">
+            {preview
+              ? "Explore sample scores and example claim checks for this debate preview."
+              : "View the evaluation status and any available feedback or claim checks."}
           </p>
         </div>
       </div>
@@ -48,13 +52,13 @@ export function DebateEnded({ reason, topic, sessionId }: { reason: EndReason; t
       <div className="mt-8 flex flex-col justify-center gap-2.5 sm:flex-row">
         <Link
           to={`/results/${encodeURIComponent(sessionId)}`}
-          className="inline-flex min-h-11.5 items-center justify-center rounded-[5px] bg-ink px-4 text-xs font-bold text-white transition-colors hover:bg-ink-hover"
+          className="inline-flex min-h-11.5 items-center justify-center rounded-lg bg-ink px-4 text-sm font-bold text-white transition-colors hover:bg-ink-hover"
         >
-          View results preview
+          {preview ? "View results preview" : "View results"}
         </Link>
         <Link
           to="/dashboard"
-          className="inline-flex min-h-11.5 items-center justify-center rounded-[5px] border border-line px-4 text-xs font-bold transition-colors hover:bg-surface"
+          className="inline-flex min-h-11.5 items-center justify-center rounded-lg border border-line-strong px-4 text-sm font-bold transition-colors hover:bg-surface"
         >
           Back to dashboard
         </Link>
