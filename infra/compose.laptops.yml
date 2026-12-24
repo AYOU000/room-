@@ -1,0 +1,47 @@
+# Compose >= 2.24.4. Run through backend/scripts/laptop-lab.py.
+# Keep internal requests and grants away from inherited Docker client proxies.
+x-local: &local
+  NO_PROXY: localhost,127.0.0.1,frontend,backend,livekit,postgres,transcription
+  no_proxy: localhost,127.0.0.1,frontend,backend,livekit,postgres,transcription
+services:
+  livekit:
+    environment: *local
+    ports: !override
+      - "${LAB_IP:?}:17981:17981/tcp"
+      - "${LAB_IP:?}:17982:17982/udp"
+    volumes: !override
+      - ./.local/laptops/livekit.yaml:/run/livekit.yaml:ro
+  frontend:
+    ports: !reset []
+    volumes:
+      - ./.local/laptops/nginx.conf:/etc/nginx/nginx.conf:ro
+  tls:
+    ports: !override
+      - "${LAB_IP:?}:18443:18443"
+      - "${LAB_IP:?}:19443:19443"
+    environment:
+      <<: *local
+      LAB_IP: ${LAB_IP:?}
+    volumes:
+      - ./infra/Caddyfile.laptops:/etc/caddy/Caddyfile:ro
+  backend:
+    environment:
+      <<: *local
+      NODE_ENV: production
+      ALLOWED_ORIGINS: https://${LAB_IP:?}:18443
+      LIVEKIT_PUBLIC_URL: wss://${LAB_IP:?}:19443
+      ENABLE_DEV_MEDIA_TOKENS: 'false'
+      EVALUATION_APPROVED: 'false'
+      EVALUATION_API_KEY: ''
+      EVIDENCE_LIVE_APPROVED: 'false'
+      EVIDENCE_MODE: offline
+    depends_on:
+      transcription: {condition: service_healthy}
+  transcription:
+    # Limit competing OpenMP workers on the two-stream English CPU demo.
+    environment:
+      <<: *local
+      OMP_NUM_THREADS: '1'
+      OMP_THREAD_LIMIT: '1'
+      OMP_WAIT_POLICY: PASSIVE
+      OPENBLAS_NUM_THREADS: '1'

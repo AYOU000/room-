@@ -18,4 +18,4 @@ except urllib.error.HTTPError as error:
     assert error.code==400
 logs=subprocess.check_output(['docker','compose','logs','--no-color','backend','frontend','livekit'],stderr=subprocess.STDOUT)
 assert marker.encode() not in logs
-print('PASS: synthetic body/query/auth/cookie marker absent from current API/proxy/LiveKit logs. Full transcript lifecycle remains unimplemented.')
+print('PASS: synthetic body/query/auth/cookie marker absent from current API/proxy/LiveKit logs. Transcript persistence is tested separately by privacy-db.py.')

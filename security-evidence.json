@@ -1,87 +1,292 @@
 {
-  "assessment_date": "2026-11-06",
-  "source_baseline": "2d25d68f1a94efd12cc9c0abb2c87f939ac9aa10",
-  "replacement_for": "member-5/security-devops at 35643469762b75c6c54f4ef71d6556c69e98d3b6",
-  "branch": "member-5/security-devops-main-layout",
+  "source_baseline": "51c4661bb4062679d64c879b7015d520cd72db7e",
+  "assessment_date": "2026-12-23 UTC",
   "sources": [
-    "SRS v1.0,25 October 2026, especially SEC-01–08/OPS-01–03/NFR-07/AT-09–10",
-    "TEAM v1.0,25 October 2026,page6 Member5"
+    "TEAM p. 6",
+    "ROOM SRS v1.1 pp. 10\u201312 and 27"
   ],
-  "scope": "Member5 shared security/operations implementation with synthetic local checks; not all-SRS release certification",
-  "layout": {
-    "all_main_paths_retained": 2216,
-    "new_directories": 0,
-    "removed_main_files": 0,
-    "baseline_tracked_dependencies_changed": false,
-    "hosted_workflow_directory_added": false,
-    "ci_entrypoint": "backend/scripts/ci.sh"
-  },
-  "tests": {
-    "total": 54,
-    "passed": 54,
-    "failed": 0,
-    "pending": 0,
-    "files": 2
-  },
-  "npm_audit": {
-    "backend": {
-      "total": 0,
-      "high": 0,
-      "critical": 0
+  "release_approved": false,
+  "report": "SECURITY-TEST-REPORT.md",
+  "changed_source_sha256": [
+    {
+      "sha256": "d9489a62037ded6ceb0b9102a3f6324375042f47263ab75f4de40c184b43f64a",
+      "path": ".env.example"
     },
-    "frontend": {
-      "total": 0,
-      "high": 0,
-      "critical": 0
+    {
+      "sha256": "00df8d4d18baa82ab0a59c1982c28024ee08ca38ac251acb5777f459aa7b5fe4",
+      "path": ".github/workflows/room.yml"
+    },
+    {
+      "sha256": "1b24cf42079828b61bfaddbb1bea7a49747850253520b0451a4ad047208be0eb",
+      "path": "backend/Dockerfile"
+    },
+    {
+      "sha256": "16ad9fa9c05a64c3b430902a0c20bfdcbada141e73fb45244c79cda19e270b45",
+      "path": "backend/package-lock.json"
+    },
+    {
+      "sha256": "bb9aaa76f4431faaf006876a4cb75beb651d5f5f1f3a0d0447fb94af06c7ea89",
+      "path": "backend/scripts/auth.test.ts"
+    },
+    {
+      "sha256": "d6c3d1bbbfbd051d8fbf799f41739301aeb82804b1bc176136dbae1a018cf563",
+      "path": "backend/scripts/check-layout.py"
+    },
+    {
+      "sha256": "f57d67625fe5ed374220a6f8b6e362aae3ab80b506c57346870fad946f405c18",
+      "path": "backend/scripts/ci.sh"
+    },
+    {
+      "sha256": "a7a6f7119c4b2eb830b2eb68f25965631846b789db2deec4d2d4fab6e50a80eb",
+      "path": "backend/scripts/configure-local.py"
+    },
+    {
+      "sha256": "48fa1ffe8e337f20b62607c76c80cc9bd924c43b3daa3be6ce3e222b3737ae5c",
+      "path": "backend/scripts/mobile-smoke.py"
+    },
+    {
+      "sha256": "9ed639468a051809db917da6d279fb0d32a31086a4cbf402fb08fb803d58a4b0",
+      "path": "backend/scripts/privacy-db.py"
+    },
+    {
+      "sha256": "56890f1534e07edec4f08ab436ca91229220dad876b34145711699a224bcd63f",
+      "path": "backend/scripts/privacy-log-smoke.py"
+    },
+    {
+      "sha256": "cb802076a12b79bbade410c037b135ffc15cd00c47cd1ac49bfea3e3f8833873",
+      "path": "backend/scripts/room-latency.mjs"
+    },
+    {
+      "sha256": "625e2e835e0e72365ae87ce1640230c650e50ad95a121c102c9d553ee3997ae4",
+      "path": "backend/scripts/verify-stack.sh"
+    },
+    {
+      "sha256": "9ea4f35284c480085484a9d72517bab55f4874a44a0c5b7c25acc9bb91b64ee4",
+      "path": "backend/src/auth-service.ts"
+    },
+    {
+      "sha256": "a0de1c3bc3bff38aa2b6fc43dc983832fa88c4d26f076924c181820494ac8650",
+      "path": "docker-compose.yml"
+    },
+    {
+      "sha256": "2bee90b01a7d1cfbb019158f7e0013f2024b5db3751fd4cfa1410936ec4f890e",
+      "path": "frontend/nginx.conf"
+    },
+    {
+      "sha256": "16a6e11dce06a894ad4fb987f7d921faad0971e7a4bc6931c03ef928e7c22cdd",
+      "path": "frontend/package-lock.json"
+    },
+    {
+      "sha256": "478929e324f5b60c8875e575c553d1a8423da867f3ad9bb686a26a22a6781839",
+      "path": "frontend/package.json"
+    },
+    {
+      "sha256": "102b988db70fea3018d2d4e112d748095d78e30d110f38e9bc691ed1b826777e",
+      "path": "frontend/src/components/AppShell.tsx"
     }
-  },
-  "checks": {
-    "backend_typecheck": "passed, source and tests",
-    "frontend_typecheck": "passed",
-    "backend_build": "passed",
-    "frontend_build": "passed, bundle-size warning",
-    "source_secret_scan": "passed, values redacted; unchanged legacy vendor tree excluded",
-    "gitleaks": "8.24.3 archive checksum verified; current authored source scan passed",
-    "docker_api_build": "passed, managed CA supplied via ephemeral BuildKit secret",
-    "docker_frontend_build": "passed, managed CA supplied via ephemeral BuildKit secret",
-    "compose_configuration": "all profiles validated; optional transcription not started",
-    "clean_core_compose": "passed, fresh synthetic DB volume; separate project/ports/subnet; prebuilt source-equivalent image selection and CA-only temporary override",
-    "prisma_migrate_deploy": "passed, one initial migration applied natively; no manual SQL substitution",
-    "core_health": "PostgreSQL,LiveKit,API,frontend healthy",
-    "proxy_security_smoke": "passed: frontend CSP,API health,fail-closed media,input attack,hostile Origin",
-    "media_service_smoke": "passed: authenticated synthetic LiveKit create/list/delete; no browser media claim",
-    "privacy_log_smoke": "passed: synthetic body/query/auth/cookie marker absent from core logs",
-    "backup_restore": "passed: native pg_dump/pg_restore into separate DB, one synthetic row restored,fixture removed",
-    "database_role": "passed: default application identity non-superuser,no create-role,no create-db and table-read test",
-    "caddy_config": "valid on isolated no-network container; real DNS/ACME/HTTPS not tested",
-    "shell_python_syntax": "passed",
-    "git_whitespace": "passed",
-    "migration_least_privilege_retest": "passed: database-only migration environment, native migration process exited 0"
-  },
-  "environment": {
-    "platform": "Linux amd64 managed cloud",
-    "host_node": "24.19.0",
-    "npm": "11.9.0",
-    "image_node": "22.23.4",
-    "docker": "28.4.0",
-    "compose": "2.40.3",
-    "postgres_major": "16",
-    "livekit": "1.13.11"
-  },
-  "not_demonstrated": [
-    "hosted CI run (runner-neutral script requested instead of new folders)",
-    "real account auth,Argon2id,refresh-family rotation/replay and private history",
-    "transactional two-human admission,room states,timers,active media revocation,authenticated event channel",
-    "real browser/cross-network microphone audio,TURN,latency,load,accessibility",
-    "project-owned ASR adapter,full inference/model lock,optional transcription profile",
-    "real transcript/cache/memory purge,AI/citation/retrieval/provider outage and retention behavior",
-    "public DNS/certificate/HTTPS/WSS deployment",
-    "operator rotation/revocation of reused historical credentials"
   ],
-  "operation_notes": [
-    "Existing core services and existing database volumes were preserved.",
-    "Initial verification startup hit full Docker disk; unused build cache was removed, then the isolated core startup passed.",
-    "Generated credentials and runtime files are ignored; no private speech or real account data was used.",
-    "Verification containers were stopped/removed after testing; their synthetic database volume was preserved."
+  "ci": {
+    "local_checks": "pass",
+    "hosted": "unrun",
+    "backend_tests": 278,
+    "frontend_tests": 142,
+    "npm_audit": {
+      "backend": 0,
+      "frontend": 0
+    },
+    "gitleaks": "8.24.3 current source passed",
+    "layout_baseline_paths": 2412
+  },
+  "database": {
+    "tests": 10,
+    "engine": "PostgreSQL 16.15",
+    "migrations": 12,
+    "privacy": "PASS: synthetic transcript and prompt absent from SQL dump, logs, test output, data files and WAL."
+  },
+  "compose": {
+    "scope": "isolated core stack, managed build trust, fresh volume, final static assets and nginx configuration mounted read-only",
+    "passed": [
+      "frontend/CSP, API health, fail-closed media, input attack, hostile Origin through Compose reverse proxy.",
+      "synthetic body/query/auth/cookie marker absent from current API/proxy/LiveKit logs. Transcript persistence is tested separately by privacy-db.py.",
+      "authenticated LiveKit create/list/delete with local generated credentials. Browser audio not tested.",
+      "synthetic record restored exactly once; runtime database role is not superuser/role creator/database creator.",
+      "duplicate email rejected, case-insensitively",
+      "weak password rejected and not echoed",
+      "tampered access token rejected",
+      "unsigned (alg none) token rejected",
+      "refresh without CSRF header refused",
+      "hostile origin refused without CORS grant",
+      "refresh rotates the token",
+      "replayed refresh token refused",
+      "replay revokes the whole token family",
+      "access token of the revoked family is refused",
+      "SQL payload does not log in",
+      "markup in a topic is stored as inert JSON text",
+      "unknown fields rejected",
+      "malformed JSON rejected without a stack trace",
+      "oversize body rejected",
+      "non-JSON content type rejected",
+      "second participant joins",
+      "third participant refused",
+      "nonmember cannot read room",
+      "nonmember cannot edit room",
+      "nonmember cannot ready",
+      "nonmember cannot start",
+      "nonmember cannot cancel",
+      "nonmember cannot finish",
+      "nonmember cannot transcript",
+      "nonmember cannot result",
+      "nonmember cannot media token",
+      "nonmember history does not list the room",
+      "only the creator can cancel",
+      "concurrent joins admit exactly one more participant",
+      "member receives events",
+      "nonmember event subscription closed",
+      "invalid socket frame closed",
+      "oversize socket frame closed",
+      "socket from hostile origin refused",
+      "unsigned media webhook refused",
+      "sixth failed login is throttled",
+      "room creation is capped per account",
+      "logout revokes the refresh token",
+      "inspected output really contains this run",
+      "seeded marker absent from logs and database dump",
+      "password and refresh token absent from logs and database dump",
+      "poisoned cache removed, keyboard sign-in reached dashboard at 360px without horizontal overflow."
+    ],
+    "browser_media": "failed WebRTC connection in rootless Docker"
+  },
+  "latency": {
+    "scope": "loopback, five waiting rooms, ten users, nearest rank, no ASR or media",
+    "samples": [
+      "admission n = 5 p95 ms = 392.9",
+      "read n = 100 p95 ms = 279.2"
+    ]
+  },
+  "native_media": {
+    "environment": {
+      "chrome": "156.0.8078.79",
+      "api": "http://127.0.0.1:14000",
+      "date": "2026-12-24 01:44:49 +0800",
+      "network": "single host, loopback (host ICE)"
+    },
+    "results": [
+      {
+        "check": "start succeeds once both browsers are connected and preflighted (real LiveKit)",
+        "pass": true,
+        "expected": "200",
+        "observed": "200"
+      },
+      {
+        "check": "both humans publish microphone only",
+        "pass": true,
+        "expected": "1 audio publication each",
+        "observed": "1,1"
+      },
+      {
+        "check": "A hears B: audio bytes keep arriving",
+        "pass": true,
+        "expected": ">1000 bytes received in 4 s",
+        "observed": "34238 bytes in 4 s"
+      },
+      {
+        "check": "B hears A: audio bytes keep arriving",
+        "pass": true,
+        "expected": ">1000 bytes received in 4 s",
+        "observed": "37639 bytes in 4 s"
+      },
+      {
+        "check": "camera publish with a human grant is rejected by the SFU",
+        "pass": true,
+        "expected": "not published",
+        "observed": "{\"error\": \"PublishTrackError: failed to publish track, insufficient permissions\"}"
+      },
+      {
+        "check": "server-set duration equals the configured duration",
+        "pass": true,
+        "expected": "120 s",
+        "observed": "120.0 s"
+      },
+      {
+        "check": "nonmember media token request is refused",
+        "pass": true,
+        "expected": "403/404",
+        "observed": "404"
+      },
+      {
+        "check": "nonmember room read is refused",
+        "pass": true,
+        "expected": "403/404",
+        "observed": "404"
+      },
+      {
+        "check": "six concurrent finish calls all succeed",
+        "pass": true,
+        "expected": "200 x6",
+        "observed": "[200, 200, 200, 200, 200, 200]"
+      },
+      {
+        "check": "one terminal session with reason user_end",
+        "pass": true,
+        "expected": "user_end",
+        "observed": "user_end"
+      },
+      {
+        "check": "media is closed for both humans after finish",
+        "pass": true,
+        "expected": "both disconnected",
+        "observed": "{'connected': False, 'reason': '4'},{'connected': False, 'reason': '4'}"
+      },
+      {
+        "check": "no new media grant after finish",
+        "pass": true,
+        "expected": "409/404",
+        "observed": "409"
+      },
+      {
+        "check": "L3 UI: denied microphone shows a clear message",
+        "pass": true,
+        "expected": "Microphone blocked. Allow microphone access...",
+        "observed": "Microphone blocked. Allow microphone access in the browser, then try again."
+      },
+      {
+        "check": "L3 API: start is refused while the creator's microphone was never confirmed",
+        "pass": true,
+        "expected": "409 (AUDIO_NOT_CONNECTED/NOT_READY)",
+        "observed": "409 {\"error\": {\"code\": \"AUDIO_NOT_CONNECTED\", \"message\": \"Both participants must have a usable audio connection.\"}, \"request"
+      },
+      {
+        "check": "L3 UI: Start discussion stays unavailable",
+        "pass": true,
+        "expected": "disabled or absent",
+        "observed": "True"
+      },
+      {
+        "check": "L4 UI: microphone connects and is reported ready",
+        "pass": true,
+        "expected": "Microphone connected",
+        "observed": "Microphone connected"
+      },
+      {
+        "check": "L4 UI: unplugged microphone is reported",
+        "pass": true,
+        "expected": "Microphone disconnected. Select a microphone and reconnect.",
+        "observed": "Microphone disconnected. Select a microphone and reconnect."
+      },
+      {
+        "check": "L4 UI: reconnecting restores the microphone",
+        "pass": true,
+        "expected": "Microphone connected",
+        "observed": "True"
+      }
+    ]
+  },
+  "open": [
+    "public TLS and two-network ICE/TURN",
+    "physical microphones and screen-share rejection",
+    "live ASR privacy and provider approvals",
+    "five active rooms for fifteen minutes",
+    "Firefox and iOS Safari",
+    "hosted clean-clone integration"
   ]
 }
