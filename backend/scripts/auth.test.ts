@@ -282,3 +282,23 @@ describe("SEC-03 / SEC-06", () => {
     expect(await verifyPassword(legacy, "WrongPassword!2026")).toBe(false);
   });
 });
+
+it("rejects access and refresh at their exact expiry even with empty Compose overrides", async () => {
+  const issued = Date.UTC(2026, 0, 1);
+  let time = issued;
+  const service = new AuthService(new InMemoryAuthStore(), {
+    jwtSecret: crypto.randomBytes(32).toString("hex"),
+    issuer: "", audience: "", now: () => new Date(time),
+  });
+  const session = await service.register({
+    email: "expiry@example.test", displayName: "Expiry", password: crypto.randomBytes(24).toString("hex"),
+  });
+  const claims = JSON.parse(Buffer.from(session.accessToken.split(".")[1]!, "base64url").toString());
+  expect(claims).toMatchObject({ iss: "room-api", aud: "room-client" });
+  time += 899_000;
+  await expect(service.verifyAccessToken(session.accessToken)).resolves.toBeDefined();
+  time += 1000;
+  await expect(service.verifyAccessToken(session.accessToken)).rejects.toMatchObject({ code: "UNAUTHENTICATED" });
+  time = issued + 604800_000;
+  await expect(service.refresh(session.refreshToken)).rejects.toMatchObject({ code: "UNAUTHENTICATED" });
+});

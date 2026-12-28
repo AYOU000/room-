@@ -33,7 +33,7 @@ function Topbar() {
         <span>room</span>
       </Link>
 
-      <p role="status" className="col-span-2 row-start-2 flex items-center gap-2 text-meta text-muted sm:text-label">
+      <p role="status" className="col-span-2 row-start-2 flex items-center justify-center sm:justify-start gap-2 text-meta text-muted sm:text-label">
         <StatusDot tone={apiStatusTone[status]} />
         {statusLabel[status]}
       </p>
@@ -42,6 +42,7 @@ function Topbar() {
         {session ? (
           <Link
             to="/account"
+            aria-label={`Account for ${session.displayName || session.email}`}
             className="inline-flex min-h-10 min-w-0 items-center gap-1.5 rounded-full border border-line-strong bg-card px-1.5 text-label font-bold transition-colors hover:bg-surface sm:pr-3"
           >
             {session.avatarUrl ? (
@@ -58,7 +59,7 @@ function Topbar() {
                 {getInitials(session.displayName, session.email)}
               </span>
             )}
-            <span className="max-w-24 truncate">{session.displayName || "Account"}</span>
+            <span className="max-w-14 truncate min-[460px]:max-w-24">{session.displayName || "Account"}</span>
           </Link>
         ) : (
           <Link

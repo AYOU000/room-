@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runner-neutral CI entrypoint; no new .github/workflows directory is required.
+# Runner-neutral CI entrypoint; also invoked by .github/workflows/room.yml.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 root_dir=$PWD
@@ -17,7 +17,7 @@ bash backend/scripts/run-gitleaks.sh
 ci_dir=$(mktemp -d)
 cleanup() {
   if [[ "$mode" == integration && -f "$ci_dir/source/.env" ]]; then
-    (cd "$ci_dir/source" && docker compose down --remove-orphans) || true
+    (cd "$ci_dir/source" && docker compose down --volumes --remove-orphans) || true
   fi
   rm -rf "$ci_dir"
 }
@@ -42,6 +42,7 @@ npm run db:generate --prefix backend
 npm run typecheck --prefix backend
 npm run typecheck --prefix frontend
 npm test --prefix backend
+npm test --prefix frontend
 npm run build --prefix backend
 npm run build --prefix frontend
 npm audit --prefix backend --audit-level=high
@@ -50,13 +51,15 @@ if [[ "$mode" == integration ]]; then
   # Run only on an isolated CI runner with Docker, no existing Room stack/data,
   # and no real credentials. Transcript/audio fixtures are never stored.
   unset NODE_ENV
-  export COMPOSE_PROJECT_NAME="room_ci_${CI_RUN_ID:-$$}"
+  export COMPOSE_PROJECT_NAME="room_ci_$(python3 -c 'import secrets; print(secrets.token_hex(8))')"
+  python3 backend/scripts/privacy-db.py
   python3 backend/scripts/configure-local.py
   docker compose up -d --build --wait --wait-timeout 180
   python3 backend/scripts/compose-smoke.py
   python3 backend/scripts/privacy-log-smoke.py
   node backend/scripts/media-service-smoke.cjs
   bash backend/scripts/test-backup-restore.sh
+  bash backend/scripts/verify-stack.sh
 fi
 cd "$root_dir"
 python3 backend/scripts/check-layout.py "${STRUCTURE_BASE_REF:-7a86781d91fbc89df25bda43ec1fbe8622ba76ea}"

@@ -1,10 +1,8 @@
 # Validation and Error Patterns
 
-Room team handoff • Member 5 • Version 1.1 • 6 November 2026
+Member 5 • Shared implementation guidance for ROOM SRS v1.1
 
-Audience: Members 1–4 implementing accounts, rooms/events, browser storage and ASR/AI. Source baseline: SRS v1.0 pages 3–11 and TEAM v1.0 pages 2–6, dated 25 October 2026.
-
-This guide distinguishes shipped common code from integration requirements. The prototype has no complete authentication, room state, transcript cache, ASR adapter or AI pipeline. Helpers and fixtures are not proof those features exist. report.md and SECURITY-TEST-REPORT.md record actual outcomes.
+See [controls](SECURITY-CONTROLS.md) for the current implementation and [acceptance results](SECURITY-TEST-REPORT.md) for verification scope.
 
 ## 1. The receiving boundary is the authority
 
@@ -39,7 +37,7 @@ const params = parseInput(
 
 Express 5 query/params should not be reassigned. Use the returned value from parseInput; validate queries with historyQuerySchema (page ≥1, limit 1–50) and explicitly bound database result counts. Body parsing middleware replaces req.body only after successful validation.
 
-Current media-token input is a legacy prototype DTO: roomName and identity, each 1–64 ASCII letters/digits/underscore/hyphen, no extra fields. The production authorizer must ignore these browser choices and derive the authorized room and account identity from verified server state. Member 2 should migrate to POST /sessions/:id/media-token with the shared error contract when their session API is ready.
+Use POST /api/sessions/:id/media-token for authenticated session grants. Derive room and identity on the server. Keep the legacy POST /api/rooms/token demo disabled.
 
 Keep output DTOs explicit: omit password/refresh hashes, invitation secrets, provider credentials, prompts and transcripts from history/results. Do not serialize ORM objects wholesale.
 
@@ -152,6 +150,6 @@ Before merging a feature, add tests that can fail at its receiving boundary and 
 | 4 | Unknown speaker/score IDs; duplicate segments; oversized buffer; prompt attacks; fabricated citation; private-IP/redirect SSRF; timeout/outage and hard purge |
 | 5 | Run common negative suite, builds, audits, source secret scans, Compose smoke and synthetic restore; independently review AT-01–10 evidence |
 
-Use backend/scripts/security.test.ts and supply-chain.test.ts as executable patterns. They verify shared controls and existing routes. They do not substitute for absent account/WS/cache/AI end-to-end tests. Refer to security-evidence.json for this branch's actual counts and outcomes. Run bash backend/scripts/ci.sh checks; its disposable install preserves main's tracked dependencies.
+Use backend/scripts/security.test.ts and supply-chain.test.ts as executable patterns. They verify shared controls and existing routes. Use the stack and privacy tests for integrated coverage. Refer to security-evidence.json for this branch's actual counts and outcomes. Run bash backend/scripts/ci.sh checks; its disposable install preserves main's tracked dependencies.
 
 Release is blocked until feature integrations, historical credential rotation, verified migration startup, ASR/model/provider decisions and complete acceptance evidence are supplied. Public HTTPS, cross-network audio, named-browser accessibility and measured load/latency have not been demonstrated by a local API test.

@@ -9,6 +9,13 @@ env_path = root / '.env'
 config_path = root / '.local' / 'livekit.yaml'
 if env_path.exists() or config_path.exists():
     raise SystemExit('Configuration already exists. Preserve it; see OPERATIONS.md for manual setup/rotation.')
+# Restrictive checkout umasks can leave this non-secret bind mount at 0700.
+# The PostgreSQL entrypoint reads it after switching to its own service UID.
+init_script = root / 'infra' / 'init-app-role.sh'
+if init_script.is_symlink() or not init_script.is_file():
+    raise SystemExit('Expected a regular infra/init-app-role.sh')
+if os.name == 'posix':
+    init_script.chmod(0o755)
 config_path.parent.mkdir(mode=0o700, exist_ok=True)
 password, app_password, api_key, api_secret = secrets.token_hex(24), secrets.token_hex(24), secrets.token_hex(16), secrets.token_hex(32)
 content = (root / '.env.example').read_text().replace('replace-with-generated-password', password).replace('replace-with-generated-app-password', app_password).replace('replace-with-generated-api-key', api_key).replace('replace-with-generated-secret', api_secret)

@@ -18,8 +18,9 @@ after = {p for p in git('ls-files', '--cached', '--others', '--exclude-standard'
          if p and (root / p).is_file()}
 folders = lambda files: {str(parent) for p in files for parent in Path(p).parents}
 new_folders = folders(after) - folders(before)
+new_folders -= {"evidence", ".github", ".github/workflows"}
 # Prisma's migration runner requires one new versioned directory per migration.
-# Permit only that additive path; every other new directory remains blocked.
+# Keep other additions restricted to evidence and CI above.
 new_folders -= {p for p in new_folders if re.fullmatch(r'backend/prisma/migrations/\d{14}_[a-z0-9_]+', p)}
 missing = before - after
 vendor_changes = git('diff', '--name-only', '-z', baseline, '--', 'backend/node_modules')

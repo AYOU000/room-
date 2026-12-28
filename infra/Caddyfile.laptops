@@ -1,0 +1,24 @@
+{
+    admin off
+    default_sni {$LAB_IP}
+    auto_https disable_redirects
+    skip_install_trust
+    # A failed LiveKit upgrade can include a grant in the query string.
+    log default {
+        output discard
+    }
+}
+https://{$LAB_IP}:18443 {
+    tls internal
+    header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self' https://{$LAB_IP}:19443 wss://{$LAB_IP}:19443; img-src 'self' data:; media-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+    reverse_proxy frontend:8080
+}
+https://{$LAB_IP}:19443 {
+    tls internal
+    @foreign {
+        header Upgrade websocket
+        not header Origin https://{$LAB_IP}:18443
+    }
+    respond @foreign 403
+    reverse_proxy livekit:7880
+}

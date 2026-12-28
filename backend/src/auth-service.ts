@@ -268,8 +268,8 @@ export class AuthService {
       throw new Error("AUTH_JWT_SECRET must be at least 32 characters");
     }
     this.secretKey = new TextEncoder().encode(options.jwtSecret);
-    this.issuer = options.issuer ?? "room-api";
-    this.audience = options.audience ?? "room-client";
+    this.issuer = options.issuer || "room-api";
+    this.audience = options.audience || "room-client";
     this.accessTtlSeconds = options.accessTtlSeconds ?? 900;
     this.refreshTtlSeconds = options.refreshTtlSeconds ?? 604800;
     this.now = options.now ?? (() => new Date());
@@ -357,6 +357,7 @@ export class AuthService {
         issuer: this.issuer,
         audience: this.audience,
         algorithms: ["HS256"],
+        currentDate: this.now(),
         requiredClaims: ["sub", "exp", "iat"],
       });
       const userId = uuidSchema.parse(payload.sub);
