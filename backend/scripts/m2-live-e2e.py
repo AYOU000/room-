@@ -89,6 +89,25 @@ window.join = async (url, token, publish, relay) => {
   const room = new Room(); window.lk.room = room;
   room.on(RoomEvent.Disconnected, r => { window.lk.reason = String(r); window.lk.log.push('disconnected:' + r); });
   room.on(RoomEvent.TrackSubscribed, t => { if (t.kind === 'audio') { const el = t.attach(); document.body.appendChild(el); } });
+  // During ASR preparation /start waits for both microphone streams before
+  // granting subscription. Publish on permission change, just like ROOM's UI.
+  if (!publish) {
+    let publishing = false;
+    room.on(RoomEvent.ParticipantPermissionsChanged, async (_, participant) => {
+      if (participant !== room.localParticipant) return;
+      const permissions = participant.permissions;
+      if (permissions?.canSubscribe) {
+        room.remoteParticipants.forEach(peer => peer.audioTrackPublications.forEach(pub => {
+          if (pub.source === Track.Source.Microphone) pub.setSubscribed(true);
+        }));
+      }
+      if (!permissions?.canPublish || publishing || participant.audioTrackPublications.size) return;
+      publishing = true;
+      try { await participant.setMicrophoneEnabled(true); }
+      catch { window.lk.reason = 'publish_failed'; }
+      finally { publishing = false; }
+    });
+  }
   await room.connect(url, token, relay ? { rtcConfig: { iceTransportPolicy: 'relay' } } : undefined);
   if (publish) await room.localParticipant.setMicrophoneEnabled(true);
   return room.localParticipant.identity;
@@ -170,23 +189,24 @@ def setup_room(name, duration=120):
 
 def connect_preflight(g, page, who, relay=False):
     s, tok = call(f"/api/sessions/{g['session']}/media-token", "POST", {}, g[who])
-    assert s == 200, (s, tok)
+    assert s == 200 and tok["grantMode"] == "preflight", "missing preflight grant"
     page.evaluate("([u,t,r])=>join(u,t,false,r)", [tok["serverUrl"], tok["token"], relay])
     s, _ = call(f"/api/sessions/{g['session']}/audio-preflight", "POST", {"microphoneReady": True}, g[who])
     return s, tok
 
 
 def start_active(g, pa, pb, relay_b=False):
-    """Preflight both browsers, start as creator, then rejoin with the active (microphone-publish) grant."""
-    sa, _ = connect_preflight(g, pa, "a"); sb, _ = connect_preflight(g, pb, "b", relay_b)
+    """Keep the prepared tracks connected through the server's ASR start barrier."""
+    for page, who in ((pa, "a"), (pb, "b")):
+        status, _ = connect_preflight(g, page, who, relay_b and who == "b")
+        assert status == 204, f"preflight returned {status}"
     s, started = call(f"/api/rooms/{g['room']}/start", "POST", {}, g["a"])
     if s != 200:
         return s, started
     for page, who in ((pa, "a"), (pb, "b")):
-        page.evaluate("leave()")
-        s2, tok = call(f"/api/sessions/{g['session']}/media-token", "POST", {}, g[who]); assert s2 == 200, (s2, tok)
-        assert tok["grantMode"] == "active", tok
-        page.evaluate("([u,t,r])=>join(u,t,true,r)", [tok["serverUrl"], tok["token"], relay_b and who == "b"])
+        status, grant = call(f"/api/sessions/{g['session']}/media-token", "POST", {}, g[who])
+        assert status == 200 and grant["grantMode"] == "active", "missing active grant"
+        page.wait_for_function("tx() === 1 && window.lk.room.localParticipant.permissions?.canSubscribe", timeout=15000)
     return 200, started
 
 
@@ -200,6 +220,9 @@ def scenario_audio(browser):
     (ca, pa), (cb, pb) = new_page(browser), new_page(browser)
     s, started = start_active(g, pa, pb)
     check("start succeeds once both browsers are connected and preflighted (real LiveKit)", s == 200, 200, s)
+    if s != 200:
+        ca.close(); cb.close()
+        return
     check("both humans publish microphone only", pa.evaluate("tx()") == 1 and pb.evaluate("tx()") == 1, "1 audio publication each", f"{pa.evaluate('tx()')},{pb.evaluate('tx()')}")
     time.sleep(3)
     for label, page in (("A hears B", pa), ("B hears A", pb)):
@@ -221,7 +244,7 @@ def scenario_audio(browser):
     results_ = []
     ts = [threading.Thread(target=lambda t=t: results_.append(call(f"/api/sessions/{g['session']}/finish", "POST", {}, t)[0])) for t in (g["a"], g["b"], g["a"], g["b"], g["a"], g["b"])]
     [t.start() for t in ts]; [t.join() for t in ts]
-    check("six concurrent finish calls all succeed", all(r == 200 for r in results_), "200 x6", results_)
+    check("six concurrent finish calls all succeed", len(results_) == 6 and all(r == 200 for r in results_), "200 x6", results_)
     ended = wait_for(lambda: (lambda x: x if x["session"]["state"] in ("ended", "finishing") and x["session"]["endReason"] else None)(snapshot(g["room"], g["a"])), 15)
     check("one terminal session with reason user_end", bool(ended) and ended["session"]["endReason"] == "user_end", "user_end", ended and ended["session"]["endReason"])
     gone = wait_for(lambda: not pa.evaluate("state()")["connected"] and not pb.evaluate("state()")["connected"], 20)

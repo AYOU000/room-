@@ -10,6 +10,7 @@ if [[ "$mode" != checks && "$mode" != integration ]]; then
 fi
 python3 backend/scripts/check-layout.py "${STRUCTURE_BASE_REF:-7a86781d91fbc89df25bda43ec1fbe8622ba76ea}"
 python3 backend/scripts/secret-scan.py
+python3 backend/scripts/test_linux_release.py
 bash backend/scripts/run-gitleaks.sh
 
 # Builds use a disposable copy so npm ci cannot rewrite main's tracked Windows

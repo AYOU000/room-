@@ -8,6 +8,8 @@ import secrets
 import subprocess
 import sys
 
+from parakeet_models import verify
+
 root = Path(__file__).resolve().parents[2]
 lab = root / '.local/laptops'
 os.chdir(root)
@@ -15,10 +17,16 @@ parser = argparse.ArgumentParser()
 parser.add_argument('command', choices=['prepare', 'check', 'up', 'status', 'certificate', 'down'])
 parser.add_argument('address', nargs='?', type=ipaddress.IPv4Address)
 args = parser.parse_args()
+
+
+def allowed(ip):
+    return ip and (str(ip) == '127.0.0.1' or any(ip in ipaddress.IPv4Network(net) for net in
+                   ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '100.64.0.0/10')))
+
+
 if args.command == 'prepare':
     ip = args.address
-    if not ip or not any(ip in ipaddress.IPv4Network(net) for net in
-                         ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '100.64.0.0/10')):
+    if not allowed(ip):
         parser.error('Provide a private IPv4 address of the host LAN or private VPN interface.')
     if lab.exists():
         sys.exit('Lab already exists. Use check or a fresh clone for a different address.')
@@ -54,7 +62,8 @@ webhook:
     for path in (lab/'nginx.conf', Path('infra/Caddyfile.laptops')):
         path.chmod(0o644)
     Path('infra/init-app-role.sh').chmod(0o755)
-    print(f'Both laptops: https://{ip}:18443   Media: wss://{ip}:19443')
+    scope = 'Host only' if ip.is_loopback else 'Both laptops'
+    print(f'{scope}: https://{ip}:18443   Media: wss://{ip}:19443')
 
 envfile = lab/'lab.env'
 if not envfile.is_file():
@@ -73,7 +82,7 @@ published = {(name, p.get('host_ip'), str(p['published']), p['protocol'])
 expected = {('tls', ip, '18443', 'tcp'), ('tls', ip, '19443', 'tcp'),
             ('livekit', ip, '17981', 'tcp'), ('livekit', ip, '17982', 'udp')}
 api = services['backend']['environment']
-if (published != expected or not config['name'].startswith('room_lab_')
+if (not allowed(ipaddress.IPv4Address(ip)) or published != expected or not config['name'].startswith('room_lab_')
         or api['EVALUATION_APPROVED'] != 'false' or api['EVIDENCE_LIVE_APPROVED'] != 'false'
         or api.get('EVALUATION_API_KEY') or api['EVIDENCE_MODE'] != 'offline'
         or api['NODE_ENV'] != 'production' or len(api['AUTH_JWT_SECRET']) < 32):
@@ -81,12 +90,10 @@ if (published != expected or not config['name'].startswith('room_lab_')
 print('Checked private ports and offline settings for', config['name'])
 if args.command == 'up':
     models = root/'.local/parakeet'
-    expected_files = {line.split()[1] for line in Path('infra/parakeet.sha256').read_text().splitlines()}
-    if (models.is_symlink() or not models.is_dir() or
-            {p.name for p in models.iterdir()} != expected_files or
-            any(p.is_symlink() or not p.is_file() for p in models.iterdir())):
-        sys.exit('Use the five regular model files in TWO-LAPTOP-TEST.md.')
-    subprocess.run(['sha256sum','-c',str(root/'infra/parakeet.sha256')],cwd=models,check=True)
+    try:
+        print('Verified', verify(models))
+    except ValueError as error:
+        sys.exit(str(error))
     for path in models.iterdir():
         path.chmod(0o644)
     models.chmod(0o755)

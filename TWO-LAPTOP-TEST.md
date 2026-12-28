@@ -16,17 +16,14 @@ python3 backend/scripts/laptop-lab.py prepare "$ROOM_IP"
 python3 backend/scripts/laptop-lab.py check
 ```
 
-Use the English CPU rehearsal profile. These hashes pin the five files observed in integration testing. Only the encoder had an existing repository checksum. These are reproducibility checks, not publisher signatures. Stop on any mismatch. The standard Whisper profile outside the lab remains available.
+Use the English CPU profile. The December 25 upstream package moved most of the encoder into a **separate weights file**. The installer checks the release archive before extraction and verifies every model file before use. It refuses to overwrite an existing installation. Allow about 1.2 GB of temporary space for model installation, plus space for Docker builds.
 
 ```bash
-set -eo pipefail
-mkdir -p .local/parakeet
-base=https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models
-curl -fsSL "$base/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8.tar.bz2" |
-  tar -xj -C .local/parakeet --strip-components=1 --wildcards '*/encoder.int8.onnx' '*/decoder.int8.onnx' '*/joiner.int8.onnx' '*/tokens.txt'
-curl -fsSL "$base/silero_vad.onnx" -o .local/parakeet/silero_vad.onnx
-(cd .local/parakeet && sha256sum -c ../../infra/parakeet.sha256)
+bash backend/scripts/install-parakeet.sh
+python3 backend/scripts/parakeet_models.py
 ```
+
+For offline import, pass a directory containing the original `sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8.tar.bz2` and `silero_vad.onnx` as the installer argument. Obtain both from [sherpa-onnx releases](https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models). If you already have the original verified five files, skip installation and run the verifier. The five-file and six-file manifests are distinct. Do not combine the two layouts, change pins to fit an unreviewed release, or send local credentials with the package. The hashes check integrity against the reviewed release, not publisher signatures. See [Linux rehearsal](LINUX-REHEARSAL.md) for the separate, synthetic capture test.
 
 ## 2. Limit network access before starting
 

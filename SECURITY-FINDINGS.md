@@ -56,3 +56,7 @@ M5-01 and M5-07 are partly closed: accounts, membership, room state, cache clean
 | M5-16 | Release blocking | Provider retention and training terms not approved (M4/operator) | Open; external scoring stays off unless approved |
 
 The native Prisma migration now passes in the isolated clean-volume core deployment. The old branch's previous environment failure is historical evidence, not a current blocker. Full product acceptance still requires the feature owners' work and AT-01–10 evidence.
+
+## 28 December 2026 · M5-17 · Clean-start blocker (M5/M4)
+
+The December 25 Parakeet asset reuses the former URL. The previous five-file extraction omitted `encoder.int8.weights` and failed the encoder checksum. The installer now pins the upstream archive digest before extraction and verifies the split set. Existing verified monolithic installs retain their own manifest. Local regression coverage rejects missing weights, mixed versions, extra files and symlinks. The split model loaded locally and produced two eligible synthetic tracks. See [Linux rehearsal](LINUX-REHEARSAL.md) for the distinct deployment and repeatability checks. This fix does not close M5-15 or M5-16.
