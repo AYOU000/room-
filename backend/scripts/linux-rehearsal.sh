@@ -14,15 +14,33 @@ python3 backend/scripts/laptop-lab.py certificate
 ca="$PWD/.local/laptops/room-lab.crt"
 curl --retry 5 --retry-all-errors --cacert "$ca" -fsS https://127.0.0.1:18443/health -o /dev/null
 curl --retry 5 --retry-all-errors --cacert "$ca" -fsS https://127.0.0.1:19443/ -o /dev/null
-code=$(curl --cacert "$ca" -sS -o /dev/null -w '%{http_code}' https://127.0.0.1:19443/rtc \
-  -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Origin: https://untrusted.invalid')
-test "$code" = 403
-echo "Verified trusted HTTPS to API and LiveKit and denied foreign upgrade"
+# A WebSocket Upgrade uses HTTP/1.1. HTTP/2 clients can discard those headers.
+python3 - "$ca" <<'CHECK'
+import base64, http.client, secrets, ssl, sys
+context = ssl.create_default_context(cafile=sys.argv[1])
+for port, path, origin, expected in [
+    (19443, '/rtc', 'https://untrusted.invalid', 403),
+    (18443, '/api/events', 'https://127.0.0.1:18443', 101),
+]:
+    conn = http.client.HTTPSConnection('127.0.0.1', port, context=context, timeout=10)
+    conn.request('GET', path, headers={
+        'Connection': 'Upgrade', 'Upgrade': 'websocket', 'Origin': origin,
+        'Sec-WebSocket-Version': '13',
+        'Sec-WebSocket-Key': base64.b64encode(secrets.token_bytes(16)).decode(),
+    })
+    status = conn.getresponse().status
+    conn.close()
+    print(f'{path} WebSocket handshake returned HTTP {status}, expected {expected}')
+    if status != expected:
+        raise SystemExit(1)
+CHECK
+echo "Verified trusted HTTPS, event WSS and refusal of foreign media upgrades"
 export COMPOSE_ENV_FILES=.local/laptops/lab.env
 export COMPOSE_FILE=docker-compose.yml:infra/compose.laptops.yml:infra/compose.parakeet.yml
 export COMPOSE_PROFILES=production,transcription
-export COMPOSE_PROJECT_NAME=$(sed -n 's/^COMPOSE_PROJECT_NAME=//p' .local/laptops/lab.env)
+COMPOSE_PROJECT_NAME=$(sed -n 's/^COMPOSE_PROJECT_NAME=//p' .local/laptops/lab.env)
 [[ $COMPOSE_PROJECT_NAME =~ ^room_lab_[a-f0-9]{10}$ ]]
+export COMPOSE_PROJECT_NAME
 before=$(date +%s)
 db=$(docker compose exec -T postgres sh -c 'psql -At -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT floor(extract(epoch FROM clock_timestamp()))"')
 after=$(date +%s)
