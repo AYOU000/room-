@@ -143,7 +143,8 @@ def health(connection, request):
 async def main():
     for _ in range(WORKERS):
         decode(np.zeros(RATE, np.float32))  # Warm up each model before receiving audio.
-    async with serve(listen, os.environ.get('HOST', '0.0.0.0'), 8000, process_request=health, max_size=262144) as server:
+    port = int(os.environ.get('ROOM_ASR_PORT', '8000'))
+    async with serve(listen, os.environ.get('HOST', '0.0.0.0'), port, process_request=health, max_size=262144) as server:
         await server.serve_forever()
 
 

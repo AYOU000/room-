@@ -15,3 +15,18 @@ jobs:
         with:
           node-version: 22
       - run: bash backend/scripts/ci.sh integration
+
+  linux-rehearsal:
+    # Costly two-pair native test, opt in on a Member 5 push or manual dispatch.
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/member-5/security-devops-srs-v1.1' && contains(github.event.head_commit.message, '[linux-rehearsal]'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg python3-venv
+      - run: bash backend/scripts/linux-rehearsal.sh
