@@ -4,9 +4,9 @@ Goal: two people on two different networks complete one debate through the real 
 
 ## 0. What you need
 
-- A public host (VPS) with a public IP and two DNS names: `app.<domain>` and `turn.<domain>` (the TURN name may point to the same host).
+- A public host (VPS) with two public IPs. Point `app.<domain>` and `media.<domain>` to the first, and `turn.<domain>` to the second.
 - Docker with access to Docker Hub on that host (this is also the clean `docker compose up` check).
-- A certificate for both names (Let's Encrypt). Do not use self-signed certificates for the real run.
+- Trusted certificates covering all three names. Do not use self-signed certificates for the real run.
 - Person A on network 1 (any normal network). Person B on network 2 that blocks UDP (campus or corporate Wi-Fi, or a hotspot whose firewall drops outbound UDP). Two Chrome profiles, one per person.
 
 ## 1. Clean `docker compose up` (M2-W6)
@@ -18,12 +18,10 @@ git clone https://github.com/AYOU000/room-.git && cd room-
 python3 backend/scripts/configure-local.py      # creates .env and .local/livekit.yaml with generated secrets
 ```
 
-Edit `.env`: `APP_DOMAIN`, `MEDIA_DOMAIN`, `ALLOWED_ORIGINS=https://app.<domain>`, `LIVEKIT_PUBLIC_URL=wss://<MEDIA_DOMAIN>`, `MEDIA_BIND_IP=0.0.0.0`.
-Edit `.local/livekit.yaml` from `infra/livekit/livekit.production.example.yaml` (see section 2), then:
+Follow [Enable ICE and TURN](OPERATIONS.md#enable-ice-and-turn-for-remote-rooms) to configure `.env`, install the TURN certificate and start the production stack. Keep the generated LiveKit YAML unchanged.
 
 ```
-docker compose up -d --build
-docker compose ps                      # every service healthy
+docker compose -f docker-compose.yml -f infra/docker-compose.turn.yml --profile production ps
 docker compose logs --no-log-prefix migrate | tail -20
 curl -fsS https://app.<domain>/health
 ```
@@ -32,27 +30,13 @@ Record: commit (`git rev-parse HEAD`), `docker compose ps` output, date, host/re
 
 ## 2. LiveKit and firewall
 
-`.local/livekit.yaml` must contain the media settings below (this is from the example file; keep your generated `keys:`):
+Apply the [firewall table](NETWORK-TESTS.md#1-turn--firewall-requirements). Verify the TURN certificate from outside the host with the actual DNS name.
 
-```yaml
-rtc:
-  tcp_port: 7881
-  udp_port: 7882
-  use_external_ip: true
-turn:
-  enabled: true
-  domain: turn.<domain>
-  tls_port: 5349          # or 443 on a dedicated IP; see the note below
-  udp_port: 3478
-  cert_file: /certs/turn.crt
-  key_file: /certs/turn.key
+```sh
+openssl s_client -connect turn.example.org:443 -servername turn.example.org -verify_hostname turn.example.org -verify_return_error </dev/null
 ```
 
-Open on the host firewall: 443/tcp, 80/tcp, 7881/tcp, 7882/udp, 3478/udp+tcp, 5349/tcp (or 443/tcp on the TURN IP). Never open 5432, 4000 or the ASR port.
-
-Note from the single-host run: LiveKit advertised TURN/TLS on port 443 to the browser during my test, so networks that only allow 443 need TURN-TLS reachable on 443. Use a second public IP (or a dedicated host name) for TURN so Caddy keeps 443 for the web app.
-
-Verify from outside before testing: `openssl s_client -connect turn.<domain>:5349 -servername turn.<domain>` shows your certificate.
+To force the TLS relay for the restricted client, block outbound UDP to the media host and direct TCP 7881 while allowing TCP 443 to both addresses. Check the selected local candidate is `relay` and confirm the `turns:` URL in browser WebRTC diagnostics. Blocking UDP alone can still select direct ICE/TCP.
 
 ## 3. Run (L1, L2, AT-03, AT-04)
 

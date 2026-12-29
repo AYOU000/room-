@@ -60,7 +60,45 @@ Default host publications are loopback web 8080, LiveKit signaling TCP 7880, RTC
 
 For parallel media tests the advertised LiveKit RTC ports must match the reachable host ports. Changing only a Docker port mapping does not update ICE candidates. Verify the active pair from the browser on each network. A passing management request is insufficient. See M5-24 in SECURITY-FINDINGS.md.
 
-Member 2/operator must test two browsers on different networks. Restricted networks need TURN: add the `turn:` block from `infra/livekit/livekit.production.example.yaml` to `.local/livekit.yaml`, provide a certificate, and start with `docker compose -f docker-compose.yml -f infra/docker-compose.turn.yml --profile production up -d` (set `TURN_CERT_DIR` and `MEDIA_BIND_IP`). TURN is not enabled by default. No browser audio/latency assertion follows from a successful LiveKit management API check.
+### Enable ICE and TURN for remote rooms
+
+Use Docker Compose 2.24.4+ and the generated local configuration. The overlay preserves the existing LiveKit API keys and webhook. It enables public ICE address discovery, TURN/UDP and TURN/TLS. LiveKit supplies temporary credentials in the authenticated join response. The browser SDK chooses the candidate pair automatically.
+
+The pinned server advertises TURN/TLS on **443** even when listening on 5349. This deployment uses two separate host addresses. Point the app and media DNS names to the Caddy address and the TURN name to a second address. Two DNS names sharing one IP will conflict on 443. For NAT, bind to local interface addresses and forward the public ports to them.
+
+Set these values in the ignored `.env`, replacing the documentation addresses and domains. Keep the RTC ports at 7881 and 7882. Install a trusted full chain as `turn.crt` and its private key as `turn.key` in a dedicated directory readable by the LiveKit container UID. Restart LiveKit after certificate renewal.
+
+```dotenv
+NODE_ENV=production
+APP_DOMAIN=app.example.org
+MEDIA_DOMAIN=media.example.org
+ALLOWED_ORIGINS=https://app.example.org
+LIVEKIT_PUBLIC_URL=wss://media.example.org
+APP_BIND_IP=192.0.2.10
+MEDIA_BIND_IP=192.0.2.10
+TURN_BIND_IP=192.0.2.11
+TURN_DOMAIN=turn.example.org
+TURN_CERT_DIR=./.local/certs
+ICE_USE_EXTERNAL_IP=true
+ICE_NODE_IP=
+```
+
+For a fixed public media address behind 1:1 NAT, set `ICE_USE_EXTERNAL_IP=false` and `ICE_NODE_IP` to that public media IP. Check the [firewall table](NETWORK-TESTS.md#1-turn--firewall-requirements) before startup. Use the same Compose files for subsequent updates.
+
+```sh
+docker compose -f docker-compose.yml -f infra/docker-compose.turn.yml --profile production config -q
+docker compose -f docker-compose.yml -f infra/docker-compose.turn.yml --profile production up -d --build --wait
+```
+
+### Local TURN smoke test
+
+On an isolated Linux Docker host with free loopback ports 443, 3478 and 7880–7882, run the following from the repo root. The test generates disposable credentials and a test certificate, starts only LiveKit and checks both authenticated relay allocations. Complete the [two-network run](M2-CROSS-NETWORK-RUNBOOK.md) separately for audio and latency acceptance.
+
+```sh
+python3 -m venv .local/turn-test
+.local/turn-test/bin/pip install aioice==0.15.1 livekit-protocol==2.1.0 PyJWT==2.13.0 websockets==16.0
+.local/turn-test/bin/python backend/scripts/turn-smoke.py
+```
 
 Frontend proxy IP and API trust are configured together by FRONTEND_PROXY_IP within EDGE_SUBNET. nginx overwrites forwarding headers. Behind Caddy, nginx accepts the client address only from Caddy's fixed address (`TLS_PROXY_IP`, default 172.30.50.11; change `frontend/nginx.conf` too if you move the subnet), so rate limits apply per client rather than to the proxy. Do not trust arbitrary forwarded chains; test shared-NAT fairness. Multiple API replicas require shared atomic rate counters.
 

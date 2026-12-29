@@ -1,6 +1,5 @@
-# Reference for remote (cross-network) ICE + TURN. Copy to the ignored .local/livekit.yaml and fill in.
-# Needs M5: public DNS, TLS certificates, opened ports (see NETWORK-TESTS.md section 1).
-# Also set MEDIA_BIND_IP=0.0.0.0 (default 127.0.0.1 makes remote ICE impossible).
+# Reference only. infra/docker-compose.turn.yml applies these settings over the
+# generated local file. Keep the generated keys and webhook. See OPERATIONS.md.
 port: 7880
 log_level: warn
 rtc:
@@ -10,7 +9,7 @@ rtc:
 turn:
   enabled: true
   domain: turn.EXAMPLE.invalid        # must resolve to this host
-  tls_port: 5349                      # or 443 on a dedicated IP
+  tls_port: 5349                      # container listener, advertised on TCP 443
   udp_port: 3478
   cert_file: /certs/turn.crt          # mount read-only; never commit
   key_file: /certs/turn.key
