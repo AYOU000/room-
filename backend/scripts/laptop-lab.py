@@ -14,7 +14,7 @@ root = Path(__file__).resolve().parents[2]
 lab = root / '.local/laptops'
 os.chdir(root)
 parser = argparse.ArgumentParser()
-parser.add_argument('command', choices=['prepare', 'check', 'up', 'status', 'certificate', 'down'])
+parser.add_argument('command', choices=['prepare', 'check', 'up', 'status', 'health', 'certificate', 'down'])
 parser.add_argument('address', nargs='?', type=ipaddress.IPv4Address)
 args = parser.parse_args()
 
@@ -70,7 +70,8 @@ if not envfile.is_file():
     sys.exit('Run prepare first.')
 # Ignore inherited application credentials, profile overrides and project names.
 env = {k:v for k,v in os.environ.items() if k in (
-    'HOME','USER','PATH','SystemRoot','USERPROFILE','TEMP','TMP','XDG_RUNTIME_DIR','DOCKER_CONFIG')}
+    'HOME','USER','PATH','SYSTEMROOT','USERPROFILE','APPDATA','LOCALAPPDATA','PROGRAMDATA',
+    'PROGRAMFILES','TEMP','TMP','XDG_RUNTIME_DIR','DOCKER_CONFIG')}
 cmd = ['docker','compose','--env-file',str(envfile),'-f','docker-compose.yml',
        '-f','infra/compose.laptops.yml','-f','infra/compose.parakeet.yml',
        '--profile','production','--profile','transcription']
@@ -83,11 +84,28 @@ expected = {('tls', ip, '18443', 'tcp'), ('tls', ip, '19443', 'tcp'),
             ('livekit', ip, '17981', 'tcp'), ('livekit', ip, '17982', 'udp')}
 api = services['backend']['environment']
 if (not allowed(ipaddress.IPv4Address(ip)) or published != expected or not config['name'].startswith('room_lab_')
+        or api['LIVEKIT_PUBLIC_URL'] != f'wss://{ip}:19443' or api['ALLOWED_ORIGINS'] != f'https://{ip}:18443'
+        or api['WHISPERLIVEKIT_URL'] != 'ws://transcription:8000' or api['ENABLE_DEV_MEDIA_TOKENS'] != 'false'
         or api['EVALUATION_APPROVED'] != 'false' or api['EVIDENCE_LIVE_APPROVED'] != 'false'
         or api.get('EVALUATION_API_KEY') or api['EVIDENCE_MODE'] != 'offline'
         or api['NODE_ENV'] != 'production' or len(api['AUTH_JWT_SECRET']) < 32):
     sys.exit('Unsafe project, network or provider configuration.')
 print('Checked private ports and offline settings for', config['name'])
+if args.command == 'health':
+    for name in ('postgres', 'livekit', 'transcription', 'backend', 'frontend', 'migrate', 'tls'):
+        ids = subprocess.check_output(cmd + ['ps', '--all', '-q', name], env=env, text=True).split()
+        if len(ids) != 1:
+            sys.exit(f'Expected one {name} container in the staging project.')
+        fields = '{{.State.Status}} {{.State.ExitCode}} {{.HostConfig.RestartPolicy.Name}} ' \
+                 '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}'
+        state, code, restart, health = subprocess.check_output(
+            ['docker', 'inspect', '--format', fields, ids[0]], env=env, text=True).split()
+        if name == 'migrate':
+            if state != 'exited' or code != '0':
+                sys.exit('Database migration failed or still running.')
+        elif state != 'running' or restart != 'unless-stopped' or (name != 'tls' and health != 'healthy'):
+            sys.exit(f'{name} is not ready or its restart policy is missing.')
+        print(name, state, health if health != 'none' else '')
 if args.command == 'up':
     models = root/'.local/parakeet'
     try:

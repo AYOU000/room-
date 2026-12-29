@@ -30,3 +30,13 @@ jobs:
           node-version: 22
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg python3-venv
       - run: bash backend/scripts/linux-rehearsal.sh
+
+  staging-restart:
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/member-5/security-devops-srs-v1.1' && contains(github.event.head_commit.message, '[staging-check]'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: python3 backend/scripts/staging-smoke.py
