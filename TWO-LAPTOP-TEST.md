@@ -1,4 +1,32 @@
-# ROOM private two-laptop rehearsal
+# ROOM private staging on a team laptop
+
+## Start and keep the same installation
+
+Use a private, stable IPv4 address on the host laptop. Connect the other laptop to the same trusted Wi-Fi or an authorized private VPN. Reserve the host address and limit incoming access to the two devices as described under **Limit network access** below. Use a dedicated directory on a local disk outside cloud synchronization. Keep the laptop awake and enable Docker startup at login. Do not forward any router ports.
+
+The launcher requires Python 3.10 or later and Docker with Linux containers and Compose 2.24.4 or newer. It was designed for Linux. On Windows use Docker Desktop in Linux container mode and replace `python3` with `py -3` in the commands below. On a fresh machine enable Docker access for the user first. Avoid running the launcher as root. Use the laptop's actual Wi-Fi or VPN address, never the Docker bridge, a guest VM address or a public IP.
+
+From the extracted staging bundle or a fresh checkout, run the following command. It prompts for the host address on first start. You can also pass the address after `start`.
+
+```sh
+python3 backend/scripts/staging.py start
+```
+
+The first run downloads the pinned model, installs a private Compose project with local credentials, runs migrations and checks service health, trusted HTTPS, the event WebSocket handshake and media Origin restrictions. Allow time for the model download, image builds and recognizer warmup. If you already have the approved model files, place them in `.local/parakeet` before first start. The checks fail on mismatches. The launcher refuses to replace the established address. It never changes the firewall or trusts certificates on your behalf.
+
+Use the HTTPS address printed **after successful verification** on both devices. Transfer only the public `.local/laptops/room-lab.crt` to the second laptop. Compare its SHA-256 fingerprint with the host output and follow **Start and establish trust** below on both laptops. Use a dedicated browser profile. The address `127.0.0.1` is for single-host testing only.
+
+```sh
+python3 backend/scripts/staging.py verify
+python3 backend/scripts/staging.py stop
+python3 backend/scripts/staging.py start
+```
+
+Use `verify` to check the running installation. Use `stop` only when you intend to take it offline. Docker restarts the long-running services unless explicitly stopped. After an explicit stop, run `start` in the **same directory**. The project name in `.local/laptops/lab.env` selects the existing PostgreSQL and Caddy volumes. Keep that file private and intact. Do not remove the volumes. Recheck after a host reboot. Changing the host IP requires planning a new installation and certificate trust.
+
+Use synthetic accounts and non-sensitive speech. The two participants must still verify physical microphone audio in both directions. Scoring and live evidence stay disabled.
+
+## Manual setup and network reference
 
 Use a dedicated Linux laptop running Docker Engine with Compose **2.24.4 or newer**, Git, Python 3, Bash, OpenSSL and curl. Reserve sufficient CPU, RAM and disk for two local English Parakeet workers. Both laptops need current browsers, headphones and microphones. Keep the existing demonstration host untouched. No public domain, paid AI, public port forwarding or external evidence calls are needed. Use synthetic accounts and non-sensitive test phrases.
 
