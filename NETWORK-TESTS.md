@@ -1,6 +1,6 @@
 # M2 network, failure and acceptance evidence (M2-W4 to M2-W6)
 
-Status: **automated, PostgreSQL and single-host live LiveKit/Chrome checks pass; cross-network, TURN and latency runs NOT yet performed.** M2-W5 and M2-W6 are not accepted until section 4 is filled in with real observations.
+Status: **automated, PostgreSQL and single-host live LiveKit/Chrome checks pass; local TURN allocations verified, cross-network audio and latency remain unverified.** M2-W5 and M2-W6 are not accepted until section 4 is filled in with real observations.
 
 ## 1. TURN / firewall requirements
 
@@ -10,28 +10,12 @@ Status: **automated, PostgreSQL and single-host live LiveKit/Chrome checks pass;
 | 80 | TCP | ACME HTTP-01 only | public |
 | 7881 | TCP | LiveKit ICE/TCP fallback | public on media host |
 | 7882 | UDP | LiveKit ICE/UDP (single-port mux) | public on media host |
-| 3478 | UDP/TCP | TURN (if enabled) | public on media host |
-| 5349 or 443 | TCP/TLS | TURN-TLS for UDP-blocked networks (campus/corporate) | public; needs its own cert/domain |
+| 3478 | UDP | TURN (if enabled) | public on media host |
+| 443 | TCP/TLS | TURN-TLS for UDP-blocked networks (campus/corporate) | public; needs its own cert/domain |
 | 7880 | TCP | raw LiveKit HTTP/WS | loopback only, behind Caddy |
 | 5432, 4000, ASR | TCP | Postgres, API, ASR | **never** published |
 
-Required LiveKit runtime config (ignored `.local/livekit.yaml`) for remote ICE:
-
-```yaml
-rtc:
-  tcp_port: 7881
-  udp_port: 7882
-  use_external_ip: true        # or node_ip: <public IP> behind 1:1 NAT
-turn:
-  enabled: true
-  domain: turn.<MEDIA_DOMAIN>
-  tls_port: 5349               # or 443 on a dedicated IP
-  udp_port: 3478
-  cert_file: /certs/turn.crt
-  key_file: /certs/turn.key
-```
-
-Set `MEDIA_BIND_IP=0.0.0.0` (or the public interface) deliberately; the default `127.0.0.1` makes remote ICE impossible. LiveKit issues TURN credentials inside the join response, so they are short-lived and tied to the media grant; no static TURN secret goes to browsers. Without TURN-TLS, users on UDP-blocked networks (common on campus Wi-Fi in CN) will fail to connect. This is expected, not a bug.
+Follow [Enable ICE and TURN](OPERATIONS.md#enable-ice-and-turn-for-remote-rooms). The overlay maps TCP 443 on the TURN address to container port 5349. UDP 3478 uses the advertised media IP. Raw signaling stays on loopback. LiveKit supplies temporary TURN credentials to the SDK at join time.
 
 ## 2. Failure behaviour (code-verified)
 
