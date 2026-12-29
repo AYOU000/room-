@@ -131,7 +131,7 @@ def confirm(ip):
     der = ssl.PEM_cert_to_DER_cert(CERT.read_text())
     print('Verified web UI, API, trusted TLS, event WSS and rejection of a foreign media upgrade.')
     print('Public CA certificate:', CERT)
-    print('SHA-256 fingerprint:', hashlib.sha256(der).hexdigest(':').upper())
+    print('SHA-256 fingerprint:', hashlib.sha256(der).digest().hex(':').upper())
     print('Host only' if ip == '127.0.0.1' else 'Both laptops', f'https://{ip}:18443')
     print('Media signaling', f'wss://{ip}:19443')
 

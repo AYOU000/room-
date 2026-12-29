@@ -44,6 +44,14 @@ class Staging(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'HTTPS'):
                 staging.download('model', Path(tmp)/'model', hashlib.sha256(b'file').hexdigest())
 
+    def test_fingerprint_and_host_url(self):
+        with patch('staging.lab'), patch('staging.probe'), patch('staging.ssl.create_default_context'), \
+                patch('staging.CERT') as cert, patch('sys.stdout', new_callable=io.StringIO) as out:
+            cert.read_text.return_value = '-----BEGIN CERTIFICATE-----\nYWJj\n-----END CERTIFICATE-----\n'
+            staging.confirm('192.168.1.20')
+            self.assertIn('BA:78:16:BF:8F:01:CF:EA:41:41:40:DE:5D:AE:22:23', out.getvalue())
+            self.assertIn('Both laptops https://192.168.1.20:18443', out.getvalue())
+
     def test_http_success_is_not_a_websocket_handshake(self):
         with patch('staging.http.client.HTTPSConnection') as client:
             client.return_value.getresponse.return_value.status = 200
