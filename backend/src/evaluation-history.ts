@@ -1,5 +1,5 @@
 import type { EvaluationStatus, PrismaClient, SessionState } from "@prisma/client";
-import { citation } from "./claim-evidence.js";
+import { storedClaim, unverifiableSource } from "./claim-evidence.js";
 import { AppError } from "./security-errors.js";
 
 export interface HistoryItemDto {
@@ -102,18 +102,18 @@ function toFrontendHistoryStatus(state: SessionState): FrontendHistoryStatus {
   return "interrupted";
 }
 
-function toClaimLabel(verdict: string): FrontendClaimLabel {
-  const normalized = verdict.trim().toLowerCase();
-  if (normalized === "supported" || normalized === "true" || normalized === "verified") {
-    return "supported";
-  }
-  if (normalized === "contradicted" || normalized === "false" || normalized === "refuted") {
-    return "contradicted";
-  }
-  if (normalized === "mixed" || normalized === "partially_supported" || normalized === "partial") {
-    return "mixed";
-  }
-  return "insufficient";
+// Verify all of a guarded row together, including the owner and verdict. Unguarded
+// legacy metadata remains available only through the existing historical DTO.
+function historyClaim(
+  row: { participantId: string | null; claimParaphrase: string; verdict: string; rationale: string | null;
+    sources: { title: string; url: string | null; accessedAt: Date | null }[] },
+  participants: { id: string; userId: string }[], mode: string,
+) {
+  return storedClaim({
+    participantId: participants.find(p => p.id === row.participantId)?.userId,
+    claimParaphrase: row.claimParaphrase, verdict: row.verdict, explanation: row.rationale,
+    sources: row.sources.map(s => ({ title:s.title, url:s.url, accessedAt:s.accessedAt?.toISOString() })),
+  }, mode);
 }
 
 export async function listUserHistory(
@@ -293,20 +293,25 @@ export async function getSessionResultForUser(
         totalScore: pr.totalScore,
         feedback: pr.feedback,
       })),
-      claimChecks: session.evaluation.claimChecks.map((cc) => ({
-        id: cc.id,
-        participantId: cc.participantId,
-        claimParaphrase: cc.claimParaphrase,
-        verdict: cc.verdict,
-        rationale: cc.rationale,
-        sources: cc.sources.map((s) => ({
-          id: s.id,
-          title: s.title,
-          url: s.url,
-          citationNote: s.citationNote,
-          accessedAt: s.accessedAt?.toISOString() ?? null,
-        })),
-      })),
+      claimChecks: session.evaluation.claimChecks.map((cc) => {
+        if (session.evaluation?.guarded && !historyClaim(cc, session.participants, session.evaluation.evidenceMode))
+          return { id:cc.id, participantId:cc.participantId, claimParaphrase:cc.claimParaphrase,
+            verdict:"insufficient_evidence", rationale:unverifiableSource, sources:[] };
+        return {
+          id: cc.id,
+          participantId: cc.participantId,
+          claimParaphrase: cc.claimParaphrase,
+          verdict: cc.verdict,
+          rationale: cc.rationale,
+          sources: cc.sources.map((s) => ({
+            id: s.id,
+            title: s.title,
+            url: s.url,
+            citationNote: s.citationNote,
+            accessedAt: s.accessedAt?.toISOString() ?? null,
+          })),
+        };
+      }),
     },
   };
 }
@@ -385,16 +390,17 @@ export async function getFrontendSessionResultForUser(
   };
 
   const claims: FrontendClaimCheck[] = session.evaluation.claimChecks.map((cc) => {
-    const sources = cc.sources.flatMap(s => {
-      const parsed = citation.safeParse({title:s.title, url:s.url, accessedAt:s.accessedAt?.toISOString()});
-      return parsed.success ? [parsed.data] : [];
-    });
+    // Archived, unguarded results have no verified retrieval lineage. Keep
+    // their raw metadata in the legacy DTO, never promote it to a verified link.
+    const claim = session.evaluation?.guarded
+      ? historyClaim(cc, session.participants, session.evaluation.evidenceMode) : undefined;
+    const sources = claim?.sources ?? [];
     return {
       claimId: cc.id,
       participantId: cc.participantId ?? "",
       text: cc.claimParaphrase,
-      label: sources.length ? toClaimLabel(cc.verdict) : "insufficient",
-      explanation: cc.rationale,
+      label: claim && claim.verdict !== "insufficient_evidence" ? claim.verdict : "insufficient",
+      explanation: claim?.explanation ?? unverifiableSource,
       sources,
       source: sources[0] ?? null,
     };

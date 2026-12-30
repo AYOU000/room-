@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { retrieveDeepSeekPages, type SearchCounts } from './deepseek-retrieval.js';
 
 export const exampleDomains = 'https://www.iana.org/help/example-domains';
@@ -17,6 +18,10 @@ const catalog = new Map([
     { id: 'rfc2606-datatracker', title: 'RFC 2606 — Reserved Top Level DNS Names', publisher: 'ietf' },
   ],
 ]);
+const fetchedCitations = new WeakSet<object>();
+export function isFetchedCitation(source: object) {
+  return fetchedCitations.has(source);
+}
 const approved = new Set(catalog.keys());
 const reviewOnly = new Set([
   'https://www.rfc-editor.org/info/rfc2606',
@@ -61,10 +66,12 @@ export function searchExampleDomains(onSearch?: (counts: Readonly<DiscoveryCount
 export function exampleDomainEvidence(page: { url: string; content: string }) {
   const source = catalog.get(page.url);
   if (!source) throw new Error('UNAPPROVED_SOURCE');
-  const text = page.content
+  const normalized = page.content
     .replace(/\[([^\]\n]{1,100})\]\([^()\s]{1,1000}\)/g, '$1')
-    .replace(/\s+/g, ' ')
-    .toLowerCase()
+    .replace(/`(example\.(?:com|org|net))`/gi, '$1')
+    .trim()
+    .toLowerCase();
+  const text = normalized.replace(/\s+/g, ' ')
     // RFC 2606's plain-text page break falls between the sentence and its list.
     .replace(
       'eastlake & panitz best current practice [page 2] rfc 2606 reserved top level dns names june 1999 ',
@@ -74,11 +81,27 @@ export function exampleDomainEvidence(page: { url: string; content: string }) {
     source.publisher === 'iana'
       ? 'a number of domains such as example.com and example.org are maintained for documentation purposes.'
       : 'the internet assigned numbers authority (iana) also currently has the following second level domain names reserved which can be used as examples. example.com example.net example.org';
-  if (!text.includes(passage)) throw new Error('SOURCE_PASSAGE_NOT_FOUND');
+  // Accept a standalone reviewed extract or a passage in its publisher's
+  // section. A quoted substring can be negated, disputed or an instruction.
+  const section = '3. reserved example second level domain names ' + passage + ' 4. iana considerations';
+  // Accept whole reviewed extracts, not a pasted section inside arbitrary instructions.
+  // The complete normalized RFC Editor text is pinned separately so real page breaks work.
+  const iana = text.replace(/^#{1,6} /, '').replace(
+    'example domains as described in rfc 2606 and rfc 6761, ', 'example domains ');
+  const paragraph = 'example domains ' + passage +
+    ' these domains may be used as illustrative examples in documents without prior coordination with us.';
+  const context = 'which assumes this use. ' + section + ' iana has agreed to the four top level domain name reservations';
+  const inSection = source.publisher === 'iana'
+    ? iana === paragraph || iana === paragraph + ' they are not available for registration or transfer.'
+    : text === section || text === context ||
+      createHash('sha256').update(text).digest('hex') === '0640b387679926d6aa1e5e1baa007ef353f56edaf28769b79aa7ed516edb33af';
+  if (text !== passage && !inSection) throw new Error('SOURCE_PASSAGE_NOT_FOUND');
+  const citation = Object.freeze({ title: source.title, url: page.url, accessedAt: new Date().toISOString() });
+  fetchedCitations.add(citation);
   return {
     claim: 'example.com is reserved for use in examples.',
     sourceId: source.id,
-    citation: { title: source.title, url: page.url, accessedAt: new Date().toISOString() },
+    citation,
   };
 }
 
