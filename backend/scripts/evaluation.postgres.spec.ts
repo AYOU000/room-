@@ -1,3 +1,4 @@
+import { verifyOffline } from '../src/claim-evidence.js';
 import { replayAcceptance } from './deepseek-acceptance-tools.js';
 import type { ToolRequest } from '../src/deepseek-retrieval.js';
 import { randomUUID, randomBytes } from 'node:crypto';
@@ -51,6 +52,28 @@ it('serializes concurrent claims, validates membership and rolls back both write
   await Promise.all([store.complete(ids[0],rows,signal),store.complete(ids[0],rows,signal)]);
   expect((await store.result(claim.sessionId,members[0])).participantResults).toHaveLength(2);
   expect(await db.evaluation.count({where:{sessionId:claim.sessionId}})).toBe(1);
+});
+it('enforces offline provenance rollback before exposing either result', async () => {
+  const claim = await seed();
+  const id = (await store.claim(claim))!;
+  const rows = scoreOutput(fixtureScores(), members);
+  const signal = new AbortController().signal;
+  const evidence = verifyOffline(JSON.stringify({ speech: [
+    { speaker: 'speaker1', text: 'HTTP defaults to port 80.' },
+    { speaker: 'speaker2', text: 'HTTPS defaults to port 443.' },
+  ] }), members);
+  const [first, second] = evidence.claims;
+  const wrong = { ...second, sources: first.sources };
+  await expect(store.complete(id, rows, signal, { mode: 'offline', claims: [first, wrong] })).rejects.toThrow();
+  expect(await db.participantResult.count({ where: { evaluationId: id } })).toBe(0);
+  expect(await db.claimCheck.count({ where: { evaluationId: id } })).toBe(0);
+  await store.complete(id, rows, signal, evidence);
+  for (const viewer of members) {
+    const result = await store.result(claim.sessionId, viewer);
+    expect(result.claimChecks).toHaveLength(2);
+    expect(result.claimChecks).toEqual(expect.arrayContaining(evidence.claims));
+  }
+  await expect(store.result(claim.sessionId, randomUUID())).rejects.toMatchObject({ status: 404 });
 });
 it('preserves the scheduled deadline across timer and participant finish races', async () => {
   const claim = await seed('ACTIVE');
@@ -224,16 +247,57 @@ it('serves stored scores to a Member 1 login and revokes access to private histo
   } finally { app.locals.sessionRuntime.shutdown(); }
 });
 
-it('keeps pre-guard history readable through the archived presentation with missing scores and no fabricated citation',async () => {
+it.each(['missing', 'unrelated'])('keeps pre-guard history readable with citation condition %s', async kind => {
+  const [port] = verifyOffline(JSON.stringify({ speech: [
+    { speaker: 'speaker1', text: 'HTTP defaults to port 80.' },
+  ] }), members).claims;
+  const source = kind === 'missing' ? {title:'Old note',citationNote:'no retrieval timestamp'} : port.sources[0];
   const claim = await seed();
   const session = await db.debateSession.update({where:{id:claim.sessionId},data:{
     evaluationStatus:'COMPLETED',evaluation:{create:{guarded:false,status:'COMPLETED',rubricVersion:'previous',
       modelId:'old fixture',evaluatedAt:new Date(),claimChecks:{create:{claimParaphrase:'Historical claim',
-        verdict:'supported',sources:{create:{title:'Old note',citationNote:'no retrieval timestamp'}}}}}},
+        verdict:'supported',sources:{create:source}}}}},
   }});
   expect(await store.result(session.id,members[0])).toMatchObject({failureCode:'HISTORICAL_RESULT',participantResults:[]});
   const {getFrontendSessionResultForUser} = await import('../src/evaluation-history.js');
   expect(await getFrontendSessionResultForUser(db,session.id,members[0])).toMatchObject({
     state:'completed',participants:[{total:null},{total:null}],claims:[{participantId:'',source:null,label:'insufficient'}],
   });
+});
+
+it('rejects copied catalog metadata without a retrieval record and rolls back both score writes', async()=>{
+  const claim=await seed();
+  const id=(await store.claim(claim))!;
+  const signal=new AbortController().signal;
+  const valid=verifyOffline(JSON.stringify({speech:[{speaker:'speaker1',text:'HTTP defaults to port 80.'}]}),members);
+  const copied=structuredClone(valid);
+  copied.claims[0].sources[0].accessedAt='2025-04-20T12:30:00.000Z';
+  const rows=scoreOutput(fixtureScores(),members);
+  await expect(store.complete(id,rows,signal,copied)).rejects.toThrow();
+  expect(await db.participantResult.count({where:{evaluationId:id}})).toBe(0);
+  expect(await db.claimCheck.count({where:{evaluationId:id}})).toBe(0);
+  expect((await store.result(claim.sessionId,members[0])).status).toBe('processing');
+  await store.complete(id,rows,signal,valid);
+  expect((await store.result(claim.sessionId,members[1])).participantResults).toHaveLength(2);
+});
+
+it('never presents authentic metadata bound to the wrong archived guarded claim as verified',async()=>{
+  const {getFrontendSessionResultForUser,getSessionResultForUser}=await import('../src/evaluation-history.js');
+  const claim=await seed();
+  const id=(await store.claim(claim))!;
+  const evidence=verifyOffline(JSON.stringify({speech:[{speaker:'speaker1',text:'HTTP defaults to port 80.'}]}),members);
+  await store.complete(id,scoreOutput(fixtureScores(),members),new AbortController().signal,evidence);
+  const original=await getFrontendSessionResultForUser(db,claim.sessionId,members[0]);
+  expect(original).toMatchObject({state:'completed',claims:[{label:'supported',sources:evidence.claims[0].sources}]});
+  // Emulate a legacy guarded row written before cross-claim validation.
+  await db.claimCheck.updateMany({where:{evaluationId:id},data:{claimParaphrase:'Claimed default port for HTTPS: 443.'}});
+  for(const user of members){
+    const frontend=await getFrontendSessionResultForUser(db,claim.sessionId,user);
+    expect(frontend).toMatchObject({state:'completed',claims:[{label:'insufficient',source:null,sources:[]}]});
+    const dto=await getSessionResultForUser(db,claim.sessionId,user);
+    expect(dto.result?.claimChecks[0]).toMatchObject({verdict:'insufficient_evidence',sources:[]});
+    const official=await store.result(claim.sessionId,user);
+    expect(official).toMatchObject({status:'completed',claimChecks:[{verdict:'insufficient_evidence',sources:[]}]});
+    expect(official.participantResults).toHaveLength(2);
+  }
 });

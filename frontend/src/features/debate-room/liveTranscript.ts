@@ -1,5 +1,6 @@
 import { API_URL } from '../../lib/config';
-import { freshToken } from '../../lib/auth-session';
+import { refreshSessionRequest } from '../../lib/auth-api';
+import { freshToken, getAuthSession } from '../../lib/auth-session';
 import { roomRequest, RoomApiError } from '../../lib/room-api';
 import type { TranscriptSegment } from './types';
 
@@ -57,6 +58,8 @@ export function subscribeTranscript(sessionId: string, accessToken: string, upda
   let stopped = false;
   let suspended = false;
   let backoffMs = 500;
+  const owner = getAuthSession()?.userId;
+  let renewed = false;
   let sent = accessToken;
 
   function clear() {
@@ -86,7 +89,7 @@ export function subscribeTranscript(sessionId: string, accessToken: string, upda
   }
 
   function connect() {
-    if (stopped || suspended) return;
+    if (stopped || suspended || (owner && getAuthSession()?.userId !== owner)) return;
     const ws = new WebSocket(url);
     const request = new AbortController();
     socket = ws;
@@ -136,6 +139,7 @@ export function subscribeTranscript(sessionId: string, accessToken: string, upda
         degraded ||= snapshot.status !== 'capturing';
         clearTimeout(timeout);
         backoffMs = 500;
+        renewed = false;
         publish();
       } catch (error) {
         if (!current()) return;
@@ -200,7 +204,16 @@ export function subscribeTranscript(sessionId: string, accessToken: string, upda
       discard();
       if (stopped || suspended || socket !== ws) return;
       update(null);
-      if (code === 1008 && freshToken(accessToken) === sent) return; // refused, not merely expired
+      if (code === 1008 && freshToken(accessToken) === sent) {
+        // Expiry can close both feeds before the room's shared refresh has settled.
+        // Allow one rotation per accepted snapshot, never loop on a policy refusal.
+        if (renewed || !owner || getAuthSession()?.userId !== owner) return;
+        renewed = true;
+        void refreshSessionRequest().then(next => {
+          if (next?.userId === owner && next.accessToken !== sent && socket === ws) connect();
+        });
+        return;
+      }
       retry = setTimeout(connect, backoffMs);
       backoffMs = Math.min(backoffMs * 2, 8000);
     };

@@ -1,7 +1,7 @@
 import { PrismaClient, type Prisma } from '@prisma/client';
 import { assessmentNotice, resultSchema, rubricVersion, type FailureCode, type Members, type ScoreRows } from './evaluation-contracts.js';
 import { isExampleDomainSource } from './example-domain-evidence.js';
-import { checkedClaim, noEvidence, type Evidence } from './claim-evidence.js';
+import { claimForWrite, storedClaim, unverifiableSource, noEvidence, type Evidence } from './claim-evidence.js';
 import { AppError } from './security-errors.js';
 
 export const retentionMs = 300_000;
@@ -73,8 +73,7 @@ export class PrismaEvaluationStore implements EvaluationStore {
       })) });
       if (evidence.claims.length > 5 || (evidence.claims.length && !['live','offline'].includes(evidence.mode)) ||
           (evidence.mode === 'live') !== evidence.claims.some(c => c.sources.some(isExampleDomainSource))) throw new Error('INVALID_CLAIMS');
-      for (const candidate of evidence.claims) {
-        const claim = checkedClaim.parse(candidate);
+      for (const claim of evidence.claims.map(claimForWrite)) {
         await tx.claimCheck.create({data:{evaluationId:id, participantId:participantId(claim.participantId),
           claimParaphrase:claim.claimParaphrase, verdict:claim.verdict, rationale:claim.explanation,
           sources:{create:claim.sources.map(source => ({...source, accessedAt:new Date(source.accessedAt)}))}}});
@@ -136,10 +135,16 @@ export class PrismaEvaluationStore implements EvaluationStore {
         argumentQuality:row.subscore1, reasoning:row.subscore2, relevance:row.subscore3, persuasiveness:row.subscore4,
         total:row.totalScore, feedback:row.feedback})) ?? [],
       assessmentNotice, evidenceVerification: evaluation?.evidenceMode ?? 'disabled',
-      claimChecks: evaluation && ['offline','live'].includes(evaluation.evidenceMode) ? evaluation.claimChecks.map(c => ({
-        participantId:c.participant!.userId, claimParaphrase:c.claimParaphrase, verdict:c.verdict, explanation:c.rationale,
-        sources:c.sources.map(s => ({title:s.title,url:s.url,accessedAt:s.accessedAt?.toISOString()})),
-      })) : [],
+      claimChecks: evaluation && ['offline','live'].includes(evaluation.evidenceMode) ? evaluation.claimChecks.map(c => {
+        const participantId = c.participant!.userId;
+        return storedClaim({
+          participantId, claimParaphrase:c.claimParaphrase, verdict:c.verdict, explanation:c.rationale,
+          sources:c.sources.map(s => ({title:s.title,url:s.url,accessedAt:s.accessedAt?.toISOString()})),
+        }, evaluation.evidenceMode) ?? {
+          participantId, claimParaphrase:c.claimParaphrase, verdict:'insufficient_evidence',
+          explanation:unverifiableSource, sources:[],
+        };
+      }) : [],
     });
   }
 }

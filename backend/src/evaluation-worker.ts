@@ -1,4 +1,4 @@
-import { verifyOffline, noEvidence, exampleClaim, checkedClaim, type Evidence } from './claim-evidence.js';
+import { verifyOffline, noEvidence, exampleClaim, exampleVerification, type Evidence } from './claim-evidence.js';
 import { scoreOutput, type FailureCode, type Members } from './evaluation-contracts.js';
 import { InvalidOutput, TransientProviderError, type EvaluationProvider } from './evaluation-provider.js';
 import { retentionMs, type Claim, type EvaluationStore } from './evaluation-store.js';
@@ -142,17 +142,14 @@ export class EvaluationWorker {
         try {
           const source = await this.boundedRequest(job, this.evidenceProvider);
           if (source) {
-            const claims = evidence.claims.map(c => c.claimParaphrase === exampleClaim ? checkedClaim.parse({
-              ...c, verdict: 'supported', explanation: 'The retrieved publisher document reserves example.com for illustrative use.',
-              sources: [source],
-            }) : c);
+            const claims = evidence.claims.map(c => c.claimParaphrase === exampleClaim ? exampleVerification(c, source) : c);
             evidence = {mode:'live', claims};
           }
         } catch (error) {
           // A retrieved page without a matching passage is inconclusive, not an outage.
           if (!(error instanceof Error && error.message === 'SOURCE_PASSAGE_NOT_FOUND')) {
             evidence = { ...evidence, claims: evidence.claims.map(c => c.claimParaphrase === exampleClaim
-              ? { ...c, explanation: 'Live verification was unavailable. ' + c.explanation }
+              ? exampleVerification(c)
               : c) };
           }
         }

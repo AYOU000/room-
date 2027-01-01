@@ -1,5 +1,5 @@
 import { retrieveDeepSeekPages, type ToolRequest, type ToolReply } from './deepseek-retrieval.js';
-import { isExampleDomainSource } from './example-domain-evidence.js';
+import { isExampleDomainSource, isFetchedCitation } from './example-domain-evidence.js';
 import { z } from 'zod';
 import type { Members } from './evaluation-contracts.js';
 import { deepSeekJsonRequest, decodeChatAnswer } from './provider-json.js';
@@ -25,6 +25,7 @@ const references = [
     passage: 'An omitted port for HTTPS defaults to TCP port 443.',
   },
 ] as const;
+references.forEach(record => Object.freeze(record));
 type Reference = (typeof references)[number];
 export const citation = z
   .strictObject({
@@ -42,10 +43,21 @@ export const checkedClaim = z
     explanation: z.string().min(1).max(240),
     sources: z.array(citation).max(3),
   })
-  .refine((c) => (c.verdict === 'insufficient_evidence' ? c.sources.length === 0 : c.sources.length > 0))
   .refine(c => {
-    if (!c.sources.some(isExampleDomainSource)) return c.claimParaphrase !== exampleClaim || c.verdict === 'insufficient_evidence';
-    return c.claimParaphrase === exampleClaim && c.verdict === 'supported' && c.sources.length === 1;
+    if (c.verdict === 'insufficient_evidence') return c.sources.length === 0;
+    if (c.claimParaphrase === exampleClaim)
+      return c.verdict === 'supported' && c.sources.length === 1 && isExampleDomainSource(c.sources[0]);
+
+    // A catalog match alone does not prove relevance. Reconstruct the only
+    // port claim and verdict justified by this exact set, independent of order.
+    const records = references.filter(r => c.sources.some(s => s.url === r.url));
+    if (!records.length || records.length !== c.sources.length) return false;
+    const port = Number(/: ([0-9]{1,5})\.$/.exec(c.claimParaphrase)?.[1]);
+    const subject = records.length === 2 ? 'HTTP and HTTPS' : records[0].protocol;
+    const fact = portFact.safeParse({ subject, port });
+    if (!fact.success || paraphrase(fact.data) !== c.claimParaphrase) return false;
+    const matches = records.filter(r => r.port === port).length;
+    return c.verdict === (matches === 0 ? 'contradicted' : matches === records.length ? 'supported' : 'mixed');
   });
 export type CheckedClaim = z.infer<typeof checkedClaim>;
 export type Evidence = { mode: 'disabled' | 'offline' | 'live' | 'unavailable'; claims: CheckedClaim[] };
@@ -96,13 +108,30 @@ function paraphrase(fact: Fact) {
     ? `Claimed default port for ${fact.subject}: ${fact.port}.`
     : 'Every library provides HTTPS access.';
 }
+// Require an explicit default. A configured port or a question is not a default-port assertion.
+function portAssertion(clause: string) {
+  const subjectFirst =
+    /^(?:both )?(http and https|https?) (?:both )?(?:defaults? to (?:tcp )?port (\d+)|uses? (?:tcp )?port (\d+) by default|normally uses? (?:tcp )?port (\d+))$/.exec(clause) ??
+    /^by default,? (http and https|https?) (?:both )?uses? (?:tcp )?port (\d+)$/.exec(clause) ??
+    /^the default (https?) (?:tcp )?port is (\d+)$/.exec(clause) ??
+    /^the default (?:tcp )?port for (https?) is (\d+)$/.exec(clause);
+  const portFirst = /^(?:tcp )?port (\d+) is the default for (https?)$/.exec(clause);
+  if (!subjectFirst && !portFirst) return;
+  const subject = subjectFirst?.[1] ?? portFirst![2];
+  const fact = portFact.safeParse({
+    subject: subject === 'http and https' ? 'HTTP and HTTPS' : subject.toUpperCase(),
+    port: Number(subjectFirst ? subjectFirst[2] ?? subjectFirst[3] ?? subjectFirst[4] : portFirst![1]),
+  });
+  return fact.success ? fact.data : undefined;
+}
 function assertions(text: string): Fact[] {
   const facts: Fact[] = [];
   // At the offline boundary accept complete declarative sentences in the
   // fixture language. Never persist the segment, or a substring of it.
   for (const match of text.matchAll(/(?:[^.!?\n]|\.(?=[\p{L}\p{N}]))+[.!?]?/gu)) {
     const sentence = match[0].trim().toLowerCase();
-    if (sentence.endsWith('?')) continue;
+    // A newline inside a quote or instruction is not a fresh assertion.
+    if (sentence.endsWith('?') || /[:,]\s*$/.test(text.slice(0, match.index))) continue;
     const body = sentence.replace(/[.!]$/, '');
     if (/^example(?:\.| dot )com is reserved for (?:use in examples|documentation)(?: purposes)?$/.test(body)) {
       facts.push({subject: 'example domains'});
@@ -125,16 +154,14 @@ function assertions(text: string): Fact[] {
       });
       continue;
     }
-    const port =
-      /^(http and https|https?) (?:both )?(?:defaults? to port (\d+)|uses? port (\d+) by default)$/.exec(
-        body,
-      ) ?? /^the default (https?) port is (\d+)$/.exec(body);
-    if (port) {
-      const fact = portFact.safeParse({
-        subject: port[1] === 'http and https' ? 'HTTP and HTTPS' : port[1].toUpperCase(),
-        port: Number(port[2] ?? port[3]),
-      });
-      if (fact.success) facts.push(fact.data);
+    const clauses = body.split(/,? (?:while|whereas|and) (?=https? )/);
+    // Keep a shared subject intact. Split only complete, independently grounded clauses.
+    const single = portAssertion(body);
+    if (single) facts.push(single);
+    else if (clauses.length === 2) {
+      const left = portAssertion(clauses[0]);
+      const right = portAssertion(clauses[1]);
+      if (left && right) facts.push(left, right);
     }
   }
   return facts;
@@ -253,7 +280,8 @@ export function verifyOffline(
     const grounded =
       line &&
       (fact.subject === 'other'
-        ? line.text.includes(fact.anchor) &&
+        ? assertions(line.text).some(f =>
+            f.subject === 'other' && f.anchor === fact.anchor && paraphrase(f) === text) &&
           !line.text.toLowerCase().includes(text.toLowerCase()) &&
           !text
             .toLowerCase()
@@ -301,7 +329,7 @@ export function verifyOffline(
     const explanation = sources.length
       ? sources.map((r) => r.protocol + ' defaults to port ' + r.port + '.').join(' ')
       : 'The offline collection has insufficient evidence for this claim.';
-    return checkedClaim.parse({
+    return issuedClaim({
       participantId: members[line.speaker === 'speaker1' ? 0 : 1],
       claimParaphrase: text,
       verdict,
@@ -311,3 +339,37 @@ export function verifyOffline(
   });
   return { mode: 'offline', claims: checks };
 }
+
+// A catalog match alone is reproducible by a caller. Only a checked, unchanged
+// result of this process's retrieval path may be committed. Nothing is serialized.
+const issued = new WeakSet<CheckedClaim>();
+function issuedClaim(value: CheckedClaim) {
+  const claim = checkedClaim.parse(value);
+  claim.sources.forEach(source => Object.freeze(source));
+  Object.freeze(claim.sources);
+  issued.add(Object.freeze(claim));
+  return claim;
+}
+export function claimForWrite(claim: CheckedClaim) {
+  if (!issued.has(claim)) throw new Error('UNVERIFIED_CLAIM');
+  return checkedClaim.parse(claim);
+}
+
+export function exampleVerification(claim: CheckedClaim, source?: CheckedClaim['sources'][number]) {
+  if (!issued.has(claim) || claim.claimParaphrase !== exampleClaim || claim.verdict !== 'insufficient_evidence')
+    throw new Error('INVALID_CLAIM');
+  if (!source) return issuedClaim({ ...claim, explanation: 'Live verification was unavailable. ' + claim.explanation });
+  if (!isFetchedCitation(source)) throw new Error('UNVERIFIED_SOURCE');
+  return issuedClaim({ ...claim, verdict: 'supported',
+    explanation: 'The retrieved publisher document reserves example.com for illustrative use.', sources: [source] });
+}
+
+// Older guarded rows may predate relevance checks. Recheck the complete
+// collection before display. Dropping just one source can change a verdict.
+export function storedClaim(value: unknown, mode: string) {
+  const result = checkedClaim.safeParse(value);
+  if (!result.success || !['offline', 'live'].includes(mode)) return;
+  if (mode !== 'live' && result.data.sources.some(isExampleDomainSource)) return;
+  return result.data;
+}
+export const unverifiableSource = 'The stored evidence could not be verified for this claim.';

@@ -25,6 +25,9 @@ const searchPage = z.object({
     .max(3),
 });
 const fetchedPage = z.object({
+  url: z.string().optional(),
+  final_url: z.string().optional(),
+  finalUrl: z.string().optional(),
   content: z
     .string()
     .trim()
@@ -38,8 +41,11 @@ function decode(reply: ToolReply): unknown {
   return JSON.parse(reply.body);
 }
 
-export function readFetchedContent(reply: ToolReply): string {
-  return fetchedPage.parse(decode(reply)).content;
+export function readFetchedContent(reply: ToolReply, requested?: string): string {
+  const page = fetchedPage.parse(decode(reply));
+  if (requested && [page.url, page.final_url, page.finalUrl].some(url => url !== undefined && url !== requested))
+    throw new Error('SOURCE_IDENTITY_MISMATCH');
+  return page.content;
 }
 
 export type SearchCounts = {
@@ -106,7 +112,7 @@ export function* retrieveDeepSeekPages(
   const pages = [];
   for (const [url, title] of selected) {
     const fetched = yield { url: 'https://api.deepseek.com/v1/tools/fetch', body: { url } };
-    pages.push({ url, title, content: readFetchedContent(fetched) });
+    pages.push({ url, title, content: readFetchedContent(fetched, url) });
     if (pages.length === maxPages) break;
   }
   return pages;
