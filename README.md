@@ -2,7 +2,7 @@
 
 **[Try the live ROOM demo](https://room-cloud-demo.onrender.com/)**
 
-Hosted on Render, Neon PostgreSQL and LiveKit Cloud (free tiers). The service may take about a minute to wake after inactivity. Transcription and AI scoring are disabled in this demo.
+Hosted on Render, Neon PostgreSQL and LiveKit Cloud (free tiers). The service may take about a minute to wake after inactivity. Cloud transcription (Groq Whisper Large v3 Turbo) and AI debate scoring (GPT-OSS 120B) are enabled after both participants consent. Free-tier limits may make transcription or scoring temporarily unavailable; live factual retrieval remains disabled.
 
 See [Member 5 integration results](MEMBER-5-INTEGRATION.md) for the merged build and [private laptop setup](TWO-LAPTOP-TEST.md) for the rehearsal. Earlier test counts are historical.
 
