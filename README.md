@@ -1,5 +1,9 @@
 # Room
 
+**[Try the live ROOM demo](https://room-cloud-demo.onrender.com/)**
+
+Hosted on Render, Neon PostgreSQL and LiveKit Cloud (free tiers). The service may take about a minute to wake after inactivity. Transcription and AI scoring are disabled in this demo.
+
 See [Member 5 integration results](MEMBER-5-INTEGRATION.md) for the merged build and [private laptop setup](TWO-LAPTOP-TEST.md) for the rehearsal. Earlier test counts are historical.
 
 ROOM is a private two-person audio debate app built with React, Express, PostgreSQL and LiveKit. See the [Member 5 verification report](SECURITY-TEST-REPORT.md) for SRS v1.1 results and remaining release gates.
