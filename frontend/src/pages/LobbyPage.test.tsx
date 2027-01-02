@@ -42,6 +42,16 @@ describe('live lobby',()=>{
   await user.click(screen.getByRole('button',{name:'Ready'}));
   expect(fetch).toHaveBeenCalledWith(expect.stringContaining('/ready'),expect.objectContaining({body:JSON.stringify({ready:true,consentVersion:'privacy-evidence-v2'})}));
  });
+ it('shows the concrete Groq audio and scoring disclosure and requires fresh consent',async()=>{
+  setAuthSession({userId:'guest',accessToken:'test-token'});
+  vi.stubGlobal('fetch',vi.fn(async()=>Response.json({...snapshot,requiredConsentVersion:'privacy-groq-v1'})));
+  const user=userEvent.setup();renderRoute('/lobby?room=room-id');
+  expect(await screen.findByText(/Groq processes microphone audio/)).toBeInTheDocument();
+  expect(screen.getByRole('button',{name:'Ready'})).toBeDisabled();
+  await user.click(screen.getByRole('checkbox'));
+  await user.click(screen.getByRole('button',{name:'Ready'}));
+  expect(fetch).toHaveBeenCalledWith(expect.stringContaining('/ready'),expect.objectContaining({body:JSON.stringify({ready:true,consentVersion:'privacy-groq-v1'})}));
+ });
  it('keeps consent and the notice stable across HTTP and legacy WebSocket snapshots', async () => {
   setAuthSession({userId:'guest',accessToken:'test-token'});
   vi.stubGlobal('fetch',vi.fn(async()=>Response.json({...snapshot,requiredConsentVersion:'privacy-evidence-v2'})));

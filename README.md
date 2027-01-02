@@ -1,5 +1,9 @@
 # Room
 
+**[Try the live ROOM demo](https://room-cloud-demo.onrender.com/)**
+
+The Render demo optionally enables Groq Whisper and GPT-OSS scoring after both participants consent. Transcription is delivered in short chunks. Free-tier quotas can interrupt capture or make scores unavailable; factual retrieval stays disabled. Local deployment is unchanged.
+
 See [Member 5 integration results](MEMBER-5-INTEGRATION.md) for the merged build and [private laptop setup](TWO-LAPTOP-TEST.md) for the rehearsal. Earlier test counts are historical.
 
 ROOM is a private two-person audio debate app built with React, Express, PostgreSQL and LiveKit. See the [Member 5 verification report](SECURITY-TEST-REPORT.md) for SRS v1.1 results and remaining release gates.

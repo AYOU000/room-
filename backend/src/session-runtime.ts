@@ -16,6 +16,7 @@ import { PrismaRoomLifecycleService, type RoomSnapshot } from './room-lifecycle.
 import { AppError } from './security-errors.js';
 import { emptyBodySchema, validateBody, uuidSchema, parseInput, parseEvent } from './security-validation.js';
 import { LiveKitTranscription } from './livekit-transcription.js';
+import { configuredGroqRecognizer, groqConsent } from './groq-transcription.js';
 import { whisperLiveKit } from './whisper-livekit.js';
 import type { Segment } from './transcript-buffer.js';
 import type { SecurityConfig } from './security-config.js';
@@ -29,7 +30,9 @@ export function sessionRuntime(db: PrismaClient, service: PrismaRoomLifecycleSer
   const media = new RoomServiceClient(internalUrl, config.livekitApiKey, config.livekitApiSecret);
   const roomName = (id: string) => `room_${id}`;
   const clients = new Map<WebSocket, { user: string; session: string; authorization: string; alive: boolean }>();
-  const openRecognizer = process.env.WHISPERLIVEKIT_URL ? whisperLiveKit(process.env.WHISPERLIVEKIT_URL) : undefined;
+  const cloudGroq = process.env.ROOM_GROQ_ENABLED === 'true';
+  const openRecognizer = cloudGroq ? configuredGroqRecognizer(process.env,consentVersion) :
+    process.env.WHISPERLIVEKIT_URL ? whisperLiveKit(process.env.WHISPERLIVEKIT_URL) : undefined;
   const captures = new Map<string, LiveKitTranscription>();
   const starting = new Map<string, Promise<RoomSnapshot>>();
   const mediaFailures = new Map<string, number>();
@@ -313,7 +316,7 @@ export function sessionRuntime(db: PrismaClient, service: PrismaRoomLifecycleSer
 
   function startCapture(id: string, members: string[], startedAt: Date | null, endsAt: Date | null, recovered = false, preparing = false) {
     if (stopped || !openRecognizer || captures.has(id) || !startedAt || !endsAt || endsAt.getTime() <= Date.now() ||
-        members.length !== 2) return;
+        members.length !== 2 || (cloudGroq && captures.size >= 1)) return;
     const capture = new LiveKitTranscription(id, members, startedAt.getTime(), endsAt.getTime(), openRecognizer,
       ({ segmentId, revision }: Segment) => {
         const task = enqueue(id, () => broadcast(id, 'transcript.segment',
@@ -388,7 +391,7 @@ export function sessionRuntime(db: PrismaClient, service: PrismaRoomLifecycleSer
 
   function onSessionState(snapshot: RoomSnapshot) {
     const { session, participants } = snapshot;
-    if (session.state === 'active') {
+    if (session.state === 'active' && (!cloudGroq || (participants.length === 2 && participants.every(p=>p.ready && p.consentVersion === groqConsent)))) {
       startCapture(session.id, participants.map(p => p.participantId), session.startedAt, session.endsAt);
     } else if (session.state === 'finishing' && session.endedAt) {
       void captures.get(session.id)?.finish(session.endedAt.getTime());
@@ -422,7 +425,8 @@ export function sessionRuntime(db: PrismaClient, service: PrismaRoomLifecycleSer
           if (session.state === 'WAITING' && session.room.inviteExpiresAt <= now) await service.cancelRoom(session.roomId, session.room.creatorId, now);
           if (session.state === 'ACTIVE' && session.endsAt && session.endsAt <= now) await service.endSession(session.id, 'TIMER', now);
           let current = await db.debateSession.findUniqueOrThrow({ where: { id: session.id } });
-          if (publishable(current)) {
+          if (publishable(current) && (!cloudGroq || (session.participants.length === 2 &&
+              session.participants.every(p=>p.isReady && p.consentAt && p.consentVersion === groqConsent)))) {
             startCapture(session.id, session.participants.map(p => p.userId), current.startedAt, current.endsAt, true);
           }
           if (current.state === 'WAITING' || current.state === 'ACTIVE') {

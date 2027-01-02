@@ -5,7 +5,7 @@ export type RoomSnapshot = {
  room: { id: string; creatorId: string; title: string; description: string | null; durationSeconds: number };
  session: { id: string; state: 'waiting'|'active'|'finishing'|'ended'|'cancelled'; endsAt: string | null; serverTime: string; evaluationStatus: string; endReason?: 'timer'|'user_end'|'disconnect'|'service_failure' | null };
  participants: { participantId: string; slot: number; ready: boolean; connection: string }[];
- requiredConsentVersion?: 'privacy-v1' | 'privacy-evidence-v2';
+ requiredConsentVersion?: 'privacy-v1' | 'privacy-evidence-v2' | 'privacy-groq-v1';
  inviteCode?: string;
 };
 export class RoomApiError extends Error {

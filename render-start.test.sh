@@ -11,6 +11,10 @@ for cmd in npm node nginx; do
 set -eu
 name="${0##*/}"
 printf '%s|%s|%s|%s|%s|%s\n' "$name" "${DATABASE_URL:-}" "${MIGRATION_DATABASE_URL:-}" "${PORT:-}" "${ALLOWED_ORIGINS:-}" "${TRUSTED_PROXY_IPS:-}" >> "$CALL_LOG"
+if [[ "${ROOM_GROQ_ENABLED:-}" == true ]]; then
+  # Log only presence, never a credential.
+  printf 'groq|%s|%s|%s|%s|%s|%s\n' "$name" "${GROQ_API_KEY:+present}" "${EVALUATION_APPROVED:-}" "${EVALUATION_PROVIDER:-}" "${EVALUATION_MODEL:-}" "${CONSENT_VERSION:-}" >> "$CALL_LOG"
+fi
 if [[ "$name" == npm ]]; then exit "${MIGRATION_EXIT:-0}"; fi
 if [[ "$name" == node ]]; then sleep 0.2; exit 17; fi
 sleep 5
@@ -42,4 +46,18 @@ test "$rc" -eq 17
 grep -q '^npm|postgresql://owner@localhost/test|' "$CALL_LOG"
 grep -q '^node|postgresql://runtime@localhost/test||4000|https://room-demo.example.com|127.0.0.1' "$CALL_LOG"
 grep -q '^nginx|||8080|https://room-demo.example.com|127.0.0.1' "$CALL_LOG"
+export ROOM_GROQ_ENABLED=true
+unset GROQ_API_KEY
+: > "$CALL_LOG"
+if bash "$tmp/render-start.sh" >"$tmp/output" 2>&1; then echo 'Expected missing Groq credential to fail'; exit 1; fi
+test ! -s "$CALL_LOG"
+unset MIGRATION_DATABASE_URL
+export GROQ_API_KEY="fixture-only"
+set +e
+bash "$tmp/render-start.sh" >"$tmp/output" 2>&1
+rc=$?
+set -e
+test "$rc" -eq 17
+grep -q '^groq|node|present|true|groq|openai/gpt-oss-120b|privacy-groq-v1' "$CALL_LOG"
+grep -q '^groq|nginx||true|groq|openai/gpt-oss-120b|privacy-groq-v1' "$CALL_LOG"
 echo 'PASS: startup validation, migration failure and credentials isolation, and child exit propagation.'

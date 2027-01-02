@@ -1,3 +1,4 @@
+import { groqConsent } from './groq-transcription.js';
 import { deepSeekOptions, decodeChatAnswer } from './provider-json.js';
 import { z } from 'zod';
 import { maxInputBytes, modelSchema, systemPrompt } from './evaluation-contracts.js';
@@ -17,6 +18,11 @@ const jsonModePrompt = systemPrompt + '\nReturn only a JSON object matching this
 
 function providerSettings(env: NodeJS.ProcessEnv) {
   switch (env.EVALUATION_PROVIDER) {
+    case 'groq':
+      if (env.ROOM_GROQ_ENABLED !== 'true' || env.CONSENT_VERSION !== groqConsent ||
+          env.EVALUATION_CONSENT_VERSION !== groqConsent || env.EVALUATION_MODEL !== 'openai/gpt-oss-120b') return;
+      return { endpoint: 'https://api.groq.com/openai/v1/chat/completions', instructions: systemPrompt,
+        options: { max_completion_tokens: 2000, reasoning_effort: 'low', reasoning_format: 'hidden', response_format: responseFormat } };
     case 'openai':
       return { endpoint: 'https://api.openai.com/v1/chat/completions', instructions: systemPrompt,
         options: { store: false, n: 1, max_completion_tokens: 1000, response_format: responseFormat } };
@@ -56,16 +62,17 @@ async function readAnswer(response: Response) {
 /** Deployment supplies the reviewed model and a version of the consent notice approved for it. */
 export function configuredProvider(env: NodeJS.ProcessEnv = process.env): EvaluationProvider | undefined {
   const modelId = env.EVALUATION_MODEL;
-  const key = env.EVALUATION_API_KEY;
+  const key = env.EVALUATION_PROVIDER === 'groq' ? env.GROQ_API_KEY : env.EVALUATION_API_KEY;
   const settings = providerSettings(env);
   if (env.EVALUATION_APPROVED !== 'true' || !settings ||
-      !env.EVALUATION_CONSENT_VERSION?.trim() || !key?.trim() || !modelId || !/^[A-Za-z0-9._-]{1,128}$/.test(modelId)) return;
+      !env.EVALUATION_CONSENT_VERSION?.trim() || !key?.trim() || !modelId || (env.EVALUATION_PROVIDER !== 'groq' && !/^[A-Za-z0-9._-]{1,128}$/.test(modelId))) return;
   const deepSeek = env.EVALUATION_PROVIDER === 'deepseek';
+  const groq = env.EVALUATION_PROVIDER === 'groq';
   // One fixed-format event per failed attempt. Never log request data, headers, bodies or exceptions.
   function report(stage: 'transport' | 'http' | 'response_body', status?: number) {
-    if (!deepSeek) return;
+    if (!deepSeek && !groq) return;
     const httpStatus = status !== undefined && Number.isInteger(status) && status >= 100 && status <= 599 ? status : null;
-    try { console.warn(JSON.stringify({ event: 'evaluation.deepseek_failure', stage, httpStatus })); }
+    try { console.warn(JSON.stringify({ event: deepSeek ? 'evaluation.deepseek_failure' : 'evaluation.groq_failure', stage, httpStatus })); }
     catch { /* Diagnostics must not affect retries or scoring. */ }
   }
   return { modelId, async evaluate(input, signal) {
