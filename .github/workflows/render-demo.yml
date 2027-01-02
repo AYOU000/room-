@@ -1,0 +1,48 @@
+name: ROOM Render demo smoke
+on:
+  push:
+    branches: ['deploy/room-render-demo']
+permissions:
+  contents: read
+jobs:
+  render-demo:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: bash render-start.test.sh
+      - run: docker build --file Dockerfile.render --tag room-render-smoke .
+      - name: Run isolated PostgreSQL and web service
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker network create room-render-ci
+          trap 'docker rm -f render-room render-db >/dev/null 2>&1 || true; docker network rm room-render-ci >/dev/null 2>&1 || true' EXIT
+          docker run -d --name render-db --network room-render-ci -e POSTGRES_PASSWORD=ci-only -e POSTGRES_DB=room_demo postgres:16-alpine@sha256:0cefaabd882e42bcb2a2f3dc56d3ce4770560ba62fd7f197f1a2e008fd5731ab
+          for i in {1..40}; do
+            if docker exec render-db pg_isready -U postgres -d room_demo; then break; fi
+            sleep 2
+          done
+          docker exec render-db pg_isready -U postgres -d room_demo
+          docker run -d --name render-room --network room-render-ci -p 127.0.0.1:8080:8080 \
+            -e DATABASE_URL='postgresql://postgres:ci-only@render-db:5432/room_demo?schema=public' \
+            -e MIGRATION_DATABASE_URL='postgresql://postgres:ci-only@render-db:5432/room_demo?schema=public' \
+            -e RENDER_EXTERNAL_URL=https://room-test.example.com \
+            -e LIVEKIT_PUBLIC_URL=wss://example.livekit.cloud \
+            -e LIVEKIT_API_KEY=ci-only-key \
+            -e LIVEKIT_API_SECRET=ci-only-00000000000000000000000000000000 \
+            -e AUTH_JWT_SECRET=ci-only-00000000000000000000000000000000 room-render-smoke
+          for i in {1..90}; do
+            if curl --fail --silent http://127.0.0.1:8080/health >/tmp/room-health.json; then break; fi
+            sleep 2
+          done
+          curl --fail --silent http://127.0.0.1:8080/health | grep -q '"status":"ok"'
+          curl --fail --silent -D /tmp/room-headers -o /tmp/room-page http://127.0.0.1:8080/
+          grep -qi '^content-security-policy:' /tmp/room-headers
+          grep -qi '^x-frame-options: DENY' /tmp/room-headers
+          grep -qi '<html' /tmp/room-page
+          curl --fail --silent http://127.0.0.1:8080/login | grep -qi '<html'
+          docker exec render-db psql -U postgres -d room_demo -Atc 'SELECT count(*) FROM "_prisma_migrations" WHERE finished_at IS NOT NULL' | grep -Eq '^[1-9][0-9]*$'
+          echo 'PASS: image, migrations, same-origin health, static SPA and security headers.'

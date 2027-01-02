@@ -1,0 +1,31 @@
+# syntax=docker/dockerfile:1
+FROM node:22-bookworm-slim@sha256:4b150b48b4116e2a22f2c39cc27025fbf4f153e2078fd3b14d159fdb5c7279da AS base
+RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-certificates && rm -rf /var/lib/apt/lists/*
+
+FROM base AS frontend_build
+WORKDIR /frontend
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci --strict-ssl=true --no-audit --no-fund
+COPY frontend/ ./
+RUN npm run build
+
+FROM base AS backend_build
+WORKDIR /backend
+COPY backend/package.json backend/package-lock.json ./
+RUN npm ci --strict-ssl=true --no-audit --no-fund
+COPY backend/prisma ./prisma
+COPY backend/scripts ./scripts
+COPY backend/src ./src
+COPY backend/tsconfig.json ./
+RUN npm run db:generate && npm run build && rm -rf src tsconfig.json
+
+FROM base
+RUN apt-get update && apt-get install -y --no-install-recommends nginx-light && rm -rf /var/lib/apt/lists/*
+ENV NODE_ENV=production PORT=8080
+WORKDIR /app
+COPY --from=backend_build --chown=node:node /backend/ ./backend/
+COPY --from=frontend_build --chown=node:node /frontend/dist ./frontend/dist/
+COPY --chown=node:node render-start.sh render-nginx.conf ./
+USER node
+EXPOSE 8080
+CMD ["bash", "/app/render-start.sh"]
