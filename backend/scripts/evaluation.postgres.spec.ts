@@ -1,3 +1,5 @@
+import { reserveEvidenceRequest, monthlyRequestCap } from '../src/public-evidence.js';
+import { issueWebClaim } from '../src/public-evidence-contract.js';
 import { verifyOffline } from '../src/claim-evidence.js';
 import { replayAcceptance } from './deepseek-acceptance-tools.js';
 import type { ToolRequest } from '../src/deepseek-retrieval.js';
@@ -300,4 +302,23 @@ it('never presents authentic metadata bound to the wrong archived guarded claim 
     expect(official).toMatchObject({status:'completed',claimChecks:[{verdict:'insufficient_evidence',sources:[]}]});
     expect(official.participantResults).toHaveLength(2);
   }
+});
+
+it('reserves the last paid request atomically across concurrent attempts',async()=>{
+  const month=new Date().toISOString().slice(0,7);
+  await db.evidenceSearchBudget.upsert({where:{month},create:{month,reserved:monthlyRequestCap-1},update:{reserved:monthlyRequestCap-1}});
+  const results=await Promise.all(Array.from({length:6},()=>reserveEvidenceRequest(db)));
+  expect(results.filter(Boolean)).toHaveLength(1);
+  expect((await db.evidenceSearchBudget.findUniqueOrThrow({where:{month}})).reserved).toBe(monthlyRequestCap);
+  expect(await reserveEvidenceRequest(db)).toBe(false);
+});
+it('stores approved web evidence with proof and suppresses a changed verdict',async()=>{
+  vi.stubEnv('AUTH_JWT_SECRET',randomBytes(32).toString('hex'));
+  const claim=await seed(), id=await store.claim(claim);
+  const evidence=issueWebClaim({participantId:members[0],claimParaphrase:'Sunlight provides solar energy.',verdict:'supported',
+    explanation:'AI-assisted test assessment.',sources:[{title:'Solar energy',url:'https://www.energy.gov/eere/solar/solar-energy',accessedAt:new Date().toISOString()}]});
+  await store.complete(id!,scoreOutput(fixtureScores(),members),new AbortController().signal,{mode:'web',claims:[evidence]});
+  expect((await store.result(claim.sessionId,members[0])).claimChecks).toEqual([evidence]);
+  await db.claimCheck.updateMany({where:{evaluationId:id!},data:{verdict:'contradicted'}});
+  expect((await store.result(claim.sessionId,members[0])).claimChecks[0]).toMatchObject({verdict:'insufficient_evidence',sources:[]});
 });

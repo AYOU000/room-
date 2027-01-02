@@ -9,7 +9,7 @@ type Score = { participantId: string; argumentQuality: number; reasoning: number
   persuasiveness: number; total: number; feedback: string };
 type Claim = { participantId: string; claimParaphrase: string; verdict: 'supported'|'contradicted'|'mixed'|'insufficient_evidence';
   explanation: string; sources: {title:string; url:string; accessedAt:string}[] };
-type Metadata = { sessionId: string; rubricVersion: string; assessmentNotice: string; evidenceVerification: 'disabled'|'offline'|'live'|'unavailable'; claimChecks: Claim[] };
+type Metadata = { sessionId: string; rubricVersion: string; assessmentNotice: string; evidenceVerification: 'disabled'|'offline'|'live'|'web'|'unavailable'; claimChecks: Claim[] };
 export type Result = Metadata & (
   | { status: 'pending' | 'processing'; modelId: string | null; evaluatedAt: null; failureCode: null; participantResults: [] }
   | { status: 'failed' | 'unavailable'; modelId: string | null; evaluatedAt: string | null; failureCode: string; participantResults: [] }
@@ -114,10 +114,10 @@ function MemberResult({ auth, sessionId }: { auth: AuthSession; sessionId: strin
         Model {result.modelId} · Rubric {result.rubricVersion} · <time dateTime={result.evaluatedAt}>{new Date(result.evaluatedAt).toLocaleString()}</time>
       </p>
     </>}
-    {(result.evidenceVerification === 'offline' || result.evidenceVerification === 'live') ? <section aria-label="Claim checks" className="panel space-y-4">
+    {(result.evidenceVerification === 'offline' || result.evidenceVerification === 'live' || result.evidenceVerification === 'web') ? <section aria-label="Claim checks" className="panel space-y-4">
       <h2 className="panel-title">Claim checks</h2>
-      <p className="text-sm leading-relaxed text-muted">{result.evidenceVerification === 'live' ? 'The example.com claim was checked against a live publisher document. Other checks use offline references.' : 'Checked against offline references.'} These findings are separate from the debate scores.</p>
-      {result.claimChecks.length === 0 && <p className="room-notice">No checkable claims matched the offline collection.</p>}
+      <p className="text-sm leading-relaxed text-muted">{result.evidenceVerification === 'web' ? 'AI-assisted checks against retrieved public publisher sources. Check the citations; a single source may be incomplete.' : result.evidenceVerification === 'live' ? 'The example.com claim was checked against a live publisher document. Other checks use offline references.' : 'Checked against offline references.'} These findings are separate from the debate scores.</p>
+      {result.claimChecks.length === 0 && <p className="room-notice">{result.evidenceVerification === 'web' ? 'No eligible public factual claims were selected.' : 'No checkable claims matched the offline collection.'}</p>}
       {result.claimChecks.map(claim => <article key={claim.participantId + claim.claimParaphrase} className="space-y-3 border-t border-line pt-4">
         <h3 className="font-bold">{claim.participantId === auth.userId ? 'You' : 'Opponent'} · {claim.claimParaphrase}</h3>
         <p className="text-sm leading-relaxed"><strong className="mr-2 inline-block rounded bg-sand px-2 py-1 capitalize">{claim.verdict.replace('_', ' ')}</strong> {claim.explanation}</p>

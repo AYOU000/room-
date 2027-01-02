@@ -60,7 +60,7 @@ export const checkedClaim = z
     return c.verdict === (matches === 0 ? 'contradicted' : matches === records.length ? 'supported' : 'mixed');
   });
 export type CheckedClaim = z.infer<typeof checkedClaim>;
-export type Evidence = { mode: 'disabled' | 'offline' | 'live' | 'unavailable'; claims: CheckedClaim[] };
+export type Evidence = { mode: 'disabled' | 'offline' | 'live' | 'web' | 'unavailable'; claims: CheckedClaim[] };
 export const noEvidence: Evidence = { mode: 'disabled', claims: [] };
 
 const portFact = z.strictObject({

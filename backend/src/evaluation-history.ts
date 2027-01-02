@@ -1,4 +1,5 @@
 import type { EvaluationStatus, PrismaClient, SessionState } from "@prisma/client";
+import { storedWebClaim } from "./public-evidence-contract.js";
 import { storedClaim, unverifiableSource } from "./claim-evidence.js";
 import { AppError } from "./security-errors.js";
 
@@ -106,14 +107,15 @@ function toFrontendHistoryStatus(state: SessionState): FrontendHistoryStatus {
 // legacy metadata remains available only through the existing historical DTO.
 function historyClaim(
   row: { participantId: string | null; claimParaphrase: string; verdict: string; rationale: string | null;
-    sources: { title: string; url: string | null; accessedAt: Date | null }[] },
-  participants: { id: string; userId: string }[], mode: string,
+    sources: { title: string; url: string | null; accessedAt: Date | null; citationNote?: string|null }[] },
+  participants: { id: string; userId: string }[], mode: string, sessionId:string,
 ) {
-  return storedClaim({
+  const raw={
     participantId: participants.find(p => p.id === row.participantId)?.userId,
     claimParaphrase: row.claimParaphrase, verdict: row.verdict, explanation: row.rationale,
     sources: row.sources.map(s => ({ title:s.title, url:s.url, accessedAt:s.accessedAt?.toISOString() })),
-  }, mode);
+  };
+  return mode==='web'?storedWebClaim(raw,sessionId,row.sources.map(s=>s.citationNote)):storedClaim(raw,mode);
 }
 
 export async function listUserHistory(
@@ -294,7 +296,7 @@ export async function getSessionResultForUser(
         feedback: pr.feedback,
       })),
       claimChecks: session.evaluation.claimChecks.map((cc) => {
-        if (session.evaluation?.guarded && !historyClaim(cc, session.participants, session.evaluation.evidenceMode))
+        if (session.evaluation?.guarded && !historyClaim(cc, session.participants, session.evaluation.evidenceMode,session.id))
           return { id:cc.id, participantId:cc.participantId, claimParaphrase:cc.claimParaphrase,
             verdict:"insufficient_evidence", rationale:unverifiableSource, sources:[] };
         return {
@@ -307,7 +309,7 @@ export async function getSessionResultForUser(
             id: s.id,
             title: s.title,
             url: s.url,
-            citationNote: s.citationNote,
+            citationNote: session.evaluation?.evidenceMode==='web'?null:s.citationNote,
             accessedAt: s.accessedAt?.toISOString() ?? null,
           })),
         };
@@ -393,7 +395,7 @@ export async function getFrontendSessionResultForUser(
     // Archived, unguarded results have no verified retrieval lineage. Keep
     // their raw metadata in the legacy DTO, never promote it to a verified link.
     const claim = session.evaluation?.guarded
-      ? historyClaim(cc, session.participants, session.evaluation.evidenceMode) : undefined;
+      ? historyClaim(cc, session.participants, session.evaluation.evidenceMode,session.id) : undefined;
     const sources = claim?.sources ?? [];
     return {
       claimId: cc.id,

@@ -233,3 +233,10 @@ model ClaimSource {
   @@index([claimCheckId])
   @@map("claim_sources")
 }
+
+model EvidenceSearchBudget {
+  month     String @id @db.VarChar(7)
+  reserved  Int    @default(0)
+
+  @@map("evidence_search_budgets")
+}

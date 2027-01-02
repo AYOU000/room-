@@ -16,7 +16,8 @@ export class EvaluationWorker {
   private slots = 0;
   private stopped = false;
   constructor(private readonly store: EvaluationStore, private readonly provider?: EvaluationProvider,
-    private readonly consentVersion?: string, private readonly evidenceProvider: boolean | ((signal: AbortSignal) => Promise<{title:string; url:string; accessedAt:string} | undefined>) = false) {}
+    private readonly consentVersion?: string, private readonly evidenceProvider: boolean | ((signal: AbortSignal) => Promise<{title:string; url:string; accessedAt:string} | undefined>) = false,
+    private readonly webEvidence?: (input:string,members:Members,signal:AbortSignal)=>Promise<Evidence>) {}
 
   /** Returns after the durable claim. The request and its retries run independently. */
   submit(request: Claim, input: string | null): Promise<void> {
@@ -132,12 +133,15 @@ export class EvaluationWorker {
         rows = await this.attempt(job);
       }
       let evidence: Evidence = noEvidence;
-      if (this.evidenceProvider && job.input) {
+      if (this.webEvidence && job.input) {
+        try { evidence=await this.boundedRequest(job,signal=>this.webEvidence!(job.input!,job.members,signal)); }
+        catch { evidence={mode:'unavailable',claims:[]}; }
+      } else if (this.evidenceProvider && job.input) {
         try { evidence = verifyOffline(job.input, job.members); }
         catch { evidence = {mode:'unavailable',claims:[]}; }
       }
       job.input = null;
-      if (typeof this.evidenceProvider === 'function' && evidence.claims.some(c => c.claimParaphrase === exampleClaim)) {
+      if (!this.webEvidence && typeof this.evidenceProvider === 'function' && evidence.claims.some(c => c.claimParaphrase === exampleClaim)) {
         // The transport receives only a cancellation signal. The input was released above.
         try {
           const source = await this.boundedRequest(job, this.evidenceProvider);

@@ -1,3 +1,4 @@
+import { webConsent } from './public-evidence-contract.js';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { hasSpeechText } from './transcript-quality.js';
@@ -5,6 +6,10 @@ import type { OpenRecognizer } from './transcription-adapter.js';
 import type { CaptureGap } from './capture-diagnostics.js';
 
 export const groqConsent = 'privacy-groq-v1';
+export function approvedGroqConsent(env:NodeJS.ProcessEnv,consent=env.CONSENT_VERSION){
+  return consent===env.CONSENT_VERSION&&(consent===groqConsent||
+    (consent===webConsent&&env.ROOM_DEEPSEEK_EVIDENCE_ENABLED==='true'&&!!env.EVIDENCE_API_KEY?.trim()));
+}
 const bytesPerMs = 32;
 const chunkBytes = 30_000 * bytesPerMs;
 const resultSchema = z.object({segments:z.array(z.object({
@@ -41,7 +46,7 @@ async function readResult(response: Response) {
 /** Cloud inference is explicit, server-only, and requires the corresponding consent notice. */
 export function configuredGroqRecognizer(env: NodeJS.ProcessEnv = process.env, consent = env.CONSENT_VERSION): OpenRecognizer | undefined {
   const key = env.GROQ_API_KEY?.trim();
-  if (env.ROOM_GROQ_ENABLED !== 'true' || consent !== groqConsent || env.CONSENT_VERSION !== groqConsent || !key) return;
+  if (env.ROOM_GROQ_ENABLED !== 'true' || !approvedGroqConsent(env,consent) || !key) return;
   return async (receive,signal,onFailure) => {
     signal.throwIfAborted();
     let buffer = new Uint8Array(chunkBytes);

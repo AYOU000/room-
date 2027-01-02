@@ -1,4 +1,4 @@
-import { groqConsent } from './groq-transcription.js';
+import { approvedGroqConsent } from './groq-transcription.js';
 import { deepSeekOptions, decodeChatAnswer } from './provider-json.js';
 import { z } from 'zod';
 import { maxInputBytes, modelSchema, systemPrompt } from './evaluation-contracts.js';
@@ -19,8 +19,7 @@ const jsonModePrompt = systemPrompt + '\nReturn only a JSON object matching this
 function providerSettings(env: NodeJS.ProcessEnv) {
   switch (env.EVALUATION_PROVIDER) {
     case 'groq':
-      if (env.ROOM_GROQ_ENABLED !== 'true' || env.CONSENT_VERSION !== groqConsent ||
-          env.EVALUATION_CONSENT_VERSION !== groqConsent || env.EVALUATION_MODEL !== 'openai/gpt-oss-120b') return;
+      if (env.ROOM_GROQ_ENABLED !== 'true' || !approvedGroqConsent(env,env.EVALUATION_CONSENT_VERSION) || env.EVALUATION_MODEL !== 'openai/gpt-oss-120b') return;
       return { endpoint: 'https://api.groq.com/openai/v1/chat/completions', instructions: systemPrompt,
         options: { max_completion_tokens: 2000, reasoning_effort: 'low', reasoning_format: 'hidden', response_format: responseFormat } };
     case 'openai':

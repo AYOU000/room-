@@ -19,6 +19,10 @@ if [[ "${ROOM_GROQ_ENABLED:-false}" == true ]]; then
   : "${GROQ_API_KEY:?GROQ_API_KEY is required to enable cloud speech and scoring}"
   export CONSENT_VERSION=privacy-groq-v1 EVALUATION_CONSENT_VERSION=privacy-groq-v1
   export EVALUATION_APPROVED=true EVALUATION_PROVIDER=groq EVALUATION_MODEL=openai/gpt-oss-120b
+  if [[ "${ROOM_DEEPSEEK_EVIDENCE_ENABLED:-false}" == true ]]; then
+    : "${EVIDENCE_API_KEY:?EVIDENCE_API_KEY is required for public fact checking}"
+    export CONSENT_VERSION=privacy-groq-evidence-v1 EVALUATION_CONSENT_VERSION=privacy-groq-evidence-v1
+  fi
 fi
 export LIVEKIT_INTERNAL_URL="${LIVEKIT_INTERNAL_URL:-${LIVEKIT_PUBLIC_URL/wss:/https:}}"
 # Only the existing migration runner receives the temporary direct-owner credential.
@@ -26,6 +30,9 @@ if [[ -n "${MIGRATION_DATABASE_URL:-}" ]]; then
   DATABASE_URL="$MIGRATION_DATABASE_URL" npm run db:deploy
 fi
 unset MIGRATION_DATABASE_URL
+if [[ "${ROOM_DEEPSEEK_EVIDENCE_ENABLED:-false}" == true && "${ROOM_DEEPSEEK_EVIDENCE_SMOKE:-false}" == true ]]; then
+  node scripts/deepseek-public-smoke.cjs
+fi
 if [[ "${ROOM_GROQ_ENABLED:-false}" == true && "${ROOM_GROQ_SMOKE:-false}" == true ]]; then
   node scripts/groq-deploy-smoke.cjs
 fi

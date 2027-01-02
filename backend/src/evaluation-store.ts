@@ -1,5 +1,6 @@
 import { PrismaClient, type Prisma } from '@prisma/client';
 import { assessmentNotice, resultSchema, rubricVersion, type FailureCode, type Members, type ScoreRows } from './evaluation-contracts.js';
+import { webClaimForWrite, signWebClaim, storedWebClaim } from './public-evidence-contract.js';
 import { isExampleDomainSource } from './example-domain-evidence.js';
 import { claimForWrite, storedClaim, unverifiableSource, noEvidence, type Evidence } from './claim-evidence.js';
 import { AppError } from './security-errors.js';
@@ -71,12 +72,14 @@ export class PrismaEvaluationStore implements EvaluationStore {
         subscore2: row.reasoning, subscore3: row.relevance, subscore4: row.persuasiveness,
         totalScore: row.total, feedback: row.feedback,
       })) });
-      if (evidence.claims.length > 5 || (evidence.claims.length && !['live','offline'].includes(evidence.mode)) ||
-          (evidence.mode === 'live') !== evidence.claims.some(c => c.sources.some(isExampleDomainSource))) throw new Error('INVALID_CLAIMS');
-      for (const claim of evidence.claims.map(claimForWrite)) {
+      if (evidence.claims.length > 5 || (evidence.claims.length && !['live','offline','web'].includes(evidence.mode)) ||
+          (evidence.mode !== 'web' && (evidence.mode === 'live') !== evidence.claims.some(c => c.sources.some(isExampleDomainSource)))) throw new Error('INVALID_CLAIMS');
+      for (const input of evidence.claims) {
+        const claim=evidence.mode==='web'?webClaimForWrite(input):claimForWrite(input);
+        const proof=evidence.mode==='web'&&claim.sources.length?signWebClaim(webClaimForWrite(input),session.id,process.env.AUTH_JWT_SECRET??''):undefined;
         await tx.claimCheck.create({data:{evaluationId:id, participantId:participantId(claim.participantId),
           claimParaphrase:claim.claimParaphrase, verdict:claim.verdict, rationale:claim.explanation,
-          sources:{create:claim.sources.map(source => ({...source, accessedAt:new Date(source.accessedAt)}))}}});
+          sources:{create:claim.sources.map(source => ({...source, ...(proof?{citationNote:proof}:{}), accessedAt:new Date(source.accessedAt)}))}}});
       }
       await tx.evaluation.update({ where: { id }, data: { status: 'COMPLETED', evaluatedAt: new Date(), evidenceMode:evidence.mode } });
       // Check the database clock after the writes. Throwing rolls back both scores and metadata.
@@ -135,12 +138,12 @@ export class PrismaEvaluationStore implements EvaluationStore {
         argumentQuality:row.subscore1, reasoning:row.subscore2, relevance:row.subscore3, persuasiveness:row.subscore4,
         total:row.totalScore, feedback:row.feedback})) ?? [],
       assessmentNotice, evidenceVerification: evaluation?.evidenceMode ?? 'disabled',
-      claimChecks: evaluation && ['offline','live'].includes(evaluation.evidenceMode) ? evaluation.claimChecks.map(c => {
+      claimChecks: evaluation && ['offline','live','web'].includes(evaluation.evidenceMode) ? evaluation.claimChecks.map(c => {
         const participantId = c.participant!.userId;
-        return storedClaim({
-          participantId, claimParaphrase:c.claimParaphrase, verdict:c.verdict, explanation:c.rationale,
-          sources:c.sources.map(s => ({title:s.title,url:s.url,accessedAt:s.accessedAt?.toISOString()})),
-        }, evaluation.evidenceMode) ?? {
+        const raw={participantId, claimParaphrase:c.claimParaphrase, verdict:c.verdict, explanation:c.rationale,
+          sources:c.sources.map(s => ({title:s.title,url:s.url,accessedAt:s.accessedAt?.toISOString()}))};
+        return (evaluation.evidenceMode==='web'?storedWebClaim(raw,sessionId,c.sources.map(s=>s.citationNote)):
+          storedClaim(raw,evaluation.evidenceMode)) ?? {
           participantId, claimParaphrase:c.claimParaphrase, verdict:'insufficient_evidence',
           explanation:unverifiableSource, sources:[],
         };

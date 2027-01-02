@@ -1,3 +1,4 @@
+import { webClaimSchema } from './public-evidence-contract.js';
 import { checkedClaim } from './claim-evidence.js';
 import { z } from 'zod';
 import type { Segment } from './transcript-buffer.js';
@@ -62,6 +63,6 @@ const participant = z.strictObject({ participantId: z.uuid(), ...criteria, total
 export const resultSchema = z.discriminatedUnion('status', [
   z.strictObject({ ...metadata, status: z.enum(['pending','processing']), modelId: z.string().nullable(), evaluatedAt: z.null(), failureCode: z.null(), participantResults: z.tuple([]) }),
   z.strictObject({ ...metadata, status: z.enum(['failed','unavailable']), modelId: z.string().nullable(), evaluatedAt: z.iso.datetime().nullable(), failureCode: failureCodes, participantResults: z.tuple([]) }),
-  z.strictObject({ ...metadata, status: z.literal('completed'), evidenceVerification:z.enum(['disabled','offline','live','unavailable']), claimChecks:z.array(checkedClaim).max(5), modelId: z.string(), evaluatedAt: z.iso.datetime(), failureCode: z.null(), participantResults: z.tuple([participant,participant]) }),
+  z.strictObject({ ...metadata, status: z.literal('completed'), evidenceVerification:z.enum(['disabled','offline','live','web','unavailable']), claimChecks:z.array(z.union([checkedClaim,webClaimSchema])).max(5), modelId: z.string(), evaluatedAt: z.iso.datetime(), failureCode: z.null(), participantResults: z.tuple([participant,participant]) }).refine(r=>r.claimChecks.every(c=>(r.evidenceVerification==='web'?webClaimSchema:checkedClaim).safeParse(c).success)),
 ]);
 export type EvaluationResult = z.infer<typeof resultSchema>;

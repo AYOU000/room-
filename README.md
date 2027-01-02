@@ -2,7 +2,7 @@
 
 **[Try the live ROOM demo](https://room-cloud-demo.onrender.com/)**
 
-The Render demo optionally enables Groq Whisper and GPT-OSS scoring after both participants consent. Transcription is delivered in short chunks. Free-tier quotas can interrupt capture or make scores unavailable; factual retrieval stays disabled. Local deployment is unchanged.
+The Render demo optionally enables Groq Whisper and GPT-OSS scoring after both participants consent. Transcription is delivered in short chunks. Free-tier quotas can interrupt capture or make scores unavailable; optional DeepSeek public-source claim checks are bounded by a durable $1/month estimated search/fetch budget. Local deployment is unchanged.
 
 See [Member 5 integration results](MEMBER-5-INTEGRATION.md) for the merged build and [private laptop setup](TWO-LAPTOP-TEST.md) for the rehearsal. Earlier test counts are historical.
 
