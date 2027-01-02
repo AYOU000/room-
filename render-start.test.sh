@@ -18,7 +18,8 @@ SH
   chmod +x "$tmp/bin/$cmd"
 done
 export PATH="$tmp/bin:$PATH"
-export NODE_ENV=production DATABASE_URL='postgresql://runtime@localhost/test' LIVEKIT_PUBLIC_URL='wss://example.livekit.cloud' LIVEKIT_API_KEY='test-key' LIVEKIT_API_SECRET='12345678901234567890123456789012' AUTH_JWT_SECRET='12345678901234567890123456789012' PORT=8080
+TEST_ONLY_SECRET="$(printf 'test-only-%032d' 0)"
+export NODE_ENV=production DATABASE_URL='postgresql://runtime@localhost/test' LIVEKIT_PUBLIC_URL='wss://example.livekit.cloud' LIVEKIT_API_KEY='test-key' LIVEKIT_API_SECRET="$TEST_ONLY_SECRET" AUTH_JWT_SECRET="$TEST_ONLY_SECRET" PORT=8080
 export MIGRATION_DATABASE_URL='postgresql://owner@localhost/test'
 export RENDER_EXTERNAL_URL='https://room-demo.example.com'
 cp "$ROOT/render-start.sh" "$tmp/render-start.sh"
